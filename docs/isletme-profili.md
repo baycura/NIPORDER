@@ -130,6 +130,27 @@
   özel · 09:30–24:00 arası ₺150". Başlangıçtaki "00:00" aynen kalır.
 - Kurallar panelden yönetilir: Panel → Happy Hour.
 
+## Cyclist indirimi — kasada tek dokunuş (sahip, 2026-11-28)
+- **İstek:** uygulamayı kullanmayan eski müşteride (bisikletçi) kasiyer tutarı
+  elle düşürüp neden yazıyordu. Kasım kayıtları: "Happy hour" / "Bisikletçi"
+  notuyla hep Bud 50 cl ₺280→₺200 ve Filtre ₺180→₺150 (Pazar sabahı ₺120).
+  O yol indirimi hesaptaki bütün ürünlere dağıtıyordu.
+- **Şimdi:** Kasa → "Ödeme al" penceresinde iki düğme: **Cyclist Beer** ve
+  **Cyclist Filter**. Dokununca yalnız bira / filtre kalemi üye fiyatına iner,
+  tutar kendiliğinden düşer, neden yazılmaz. İkinci dokunuş geri alır.
+- **Fiyat ayrı tutulmaz:** üye fiyatı Happy Hour sayfasındaki kurallardan
+  gelir (`lib/happyHour.js`, kasadaki hesapla aynı). Kalemin SİPARİŞ saatine
+  bakılır. Üye fiyatı olmayan ürüne (şişe bira, 33 cl) düğme çıkmaz; başka
+  biraya da çıksın istenirse o biraya Happy Hour sayfasında üye fiyatı yazılır.
+- **Hangi ürün:** bira = kategorisinin adında "bira" geçen; filtre = adında
+  "filtre" geçen (`lib/cyclist.js`).
+- **Dokunulmayanlar:** üye hesabı (kalem zaten üye fiyatında), ikram, bir
+  adedi ödenmiş kalem, daha büyük elle indirimi olan kalem.
+- **Kayıt:** var olan kalem indirimi yolu (`order_items.manual_discount`,
+  not "Cyclist Beer" / "Cyclist Filter"). İndirim raporu ve kim verdi kaydı
+  (yalnız sahip görür) aynen çalışır. Kalemler ve hesap toplamı tek işlemde
+  yazılır: `nip_kalem_indirim_toplu` (`20261130_kalem_indirim_toplu.sql`).
+
 ## Personel ek yetkisi (sahip, 2026-11-28)
 - **Rol değişmeden tek bir iş için izin.** `staff.yetkiler` (text[]) tutar;
   yalnız admin yazar (Panel → Personel → Düzenle → "EK YETKİ"). Personel
