@@ -60,6 +60,11 @@ begin
   if p_order_id is null then
     raise exception 'indirim: hesap belirtilmedi';
   end if;
+  -- Neden zorunlu: "baska notlu indirime dokunma" kurali nota bakar. Notsuz
+  -- cagri, garsonun notsuz verdigi indirimi "ayni not" sanip silebilirdi.
+  if v_not is null then
+    raise exception 'indirim: neden (not) zorunlu';
+  end if;
   if p_kalemler is null or jsonb_typeof(p_kalemler) <> 'array' then
     raise exception 'indirim: kalem listesi gecersiz';
   end if;

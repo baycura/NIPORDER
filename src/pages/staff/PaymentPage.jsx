@@ -232,13 +232,13 @@ export default function PaymentPage() {
   // olarak kapat" penceresi bu adedi farkli sayardi (inceleme 12.11).
   const ucretsiz = (k) => !(Number(k.final_price) > 0);
   const kalemTikla = (k) => setSecim(s => {
-    if (ucretsiz(k)) return s;
+    if (ucretsiz(k) || cycBusy) return s;
     const y = { ...s };
     if (y[k.id]) delete y[k.id]; else y[k.id] = kalanAdet(k);
     return y;
   });
   const adetDegis = (k, d) => setSecim(s => {
-    if (ucretsiz(k)) return s;
+    if (ucretsiz(k) || cycBusy) return s;
     const yeni = Math.min(kalanAdet(k), Math.max(0, (s[k.id] || 0) + d));
     const y = { ...s };
     if (yeni <= 0) delete y[k.id]; else y[k.id] = yeni;
@@ -388,6 +388,22 @@ export default function PaymentPage() {
     setAmount(String(Math.max(0, Number(modal.total || 0) - ptsCover(modal))));
   }, [memberPts]);
 
+  // Cyclist yazimindan sonra tutar kutusu. Bir sonraki cizimde, GUNCEL
+  // degerlerle hesaplanir (puan anahtari, uye puani, secim, yeni toplam):
+  // istek surerken degisen bir deger eski haliyle yazilmasin (inceleme 01.12).
+  // Kural yukaridaki ikisiyle ayni: secim varsa secilen, bolunmusse kalan,
+  // yoksa toplam (puan kullaniliyorsa puan dusulur).
+  const [cycTazeTik, setCycTazeTik] = useState(0);
+  useEffect(() => {
+    if (!cycTazeTik || !modal) return;
+    let hedef;
+    if (BOL && secimListesi.length) hedef = secilenTL;
+    else if (bolunmus) hedef = odenmemisTL;
+    else hedef = usePoints ? Math.max(0, Number(modal.total || 0) - ptsCover(modal)) : Number(modal.total || 0);
+    setAmount(String(Math.round(hedef)));
+    setFarkNedeni(""); setFarkTuru(null);
+  }, [cycTazeTik]);
+
   // Tahsilat TEK islemde: nip_odeme_al payments satirini, siparis kapatmayi ve
   // borc bakiyesini ayni transaction'da yazar. Eskiden bunlar iki ayri istekti
   // ve ilki dusunce siparis kapaniyor ama tahsilat kaydi yazilmiyordu — canli
@@ -479,6 +495,10 @@ export default function PaymentPage() {
     cyclist[t.tur].uygulanabilir.length > 0 || cyclist[t.tur].uygulanmis.length > 0);
   // Dokunus: uygulanabilir kalem varsa indirimi YAZAR; yoksa (hepsi yazilmis)
   // GERI ALIR. Sunucu kalemleri ve hesap toplamini tek islemde yazar.
+  // Ag askida kalirsa pencere sonsuza kadar kilitli kalmasin: her istek en cok
+  // 10 sn beklenir.
+  const zamanli = (is, ms) => Promise.race([is, new Promise((_, red) =>
+    setTimeout(() => red(new Error("bağlantı zaman aşımına uğradı")), ms))]);
   const cyclistUygula = async (tur) => {
     if (cycBusy || busy || !modal) return;
     // Dugme ac/kapa calisir: ayni dugmeye cift dokunus indirimi yazip hemen
@@ -492,45 +512,47 @@ export default function PaymentPage() {
       : h.uygulanabilir.map(k => ({ id: k.id, indirim: k.indirim }));
     if (!liste.length) return;
     setCycBusy(true);
-    let sonuc = null, hata = null;
+    let sonuc = null, hata = null, yeniKalemler = null, sunucuToplam = NaN;
     try {
-      const { data, error } = await supabase.rpc("nip_kalem_indirim_toplu", {
-        p_order_id: hesapId, p_kalemler: liste, p_not: h.ad,
-      });
-      if (error) hata = error.message; else sonuc = Array.isArray(data) ? data[0] : data;
-    } catch (e) { hata = e?.message || String(e); }
-    // Her cikista (hata dahil) kalemler yeniden okunur: istek sunucuda yazilmis
-    // ama cevap kaybolmus olabilir; ekran ve tutar kutusu gercegi gostersin.
-    const yeniKalemler = await kalemleriOku(hesapId);
-    cycSonAn.current = { ...cycSonAn.current, [tur]: Date.now() };
-    setCycBusy(false);
+      try {
+        const { data, error } = await zamanli(supabase.rpc("nip_kalem_indirim_toplu", {
+          p_order_id: hesapId, p_kalemler: liste, p_not: h.ad,
+        }), 10000);
+        if (error) hata = error.message; else sonuc = Array.isArray(data) ? data[0] : data;
+      } catch (e) { hata = e?.message || String(e); }
+      // Her cikista (hata dahil) kalemler ve hesap toplami YENIDEN OKUNUR:
+      // istek sunucuda yazilmis ama cevap kaybolmus olabilir. Toplam
+      // sunucudakidir (tahsilat onu bekler); istemcide hesaplanmaz.
+      try {
+        const [k, o] = await zamanli(Promise.all([
+          kalemleriOku(hesapId),
+          supabase.from("orders").select("total").eq("id", hesapId).maybeSingle(),
+        ]), 10000);
+        yeniKalemler = k;
+        if (!o?.error && o?.data && o.data.total != null) sunucuToplam = Number(o.data.total);
+      } catch (_) { /* okunamadi: asagida eldeki bilgiyle devam */ }
+      if (!Number.isFinite(sunucuToplam) && Number.isFinite(Number(sonuc?.toplam))) sunucuToplam = Number(sonuc.toplam);
+    } finally {
+      cycSonAn.current = { ...cycSonAn.current, [tur]: Date.now() };
+      setCycBusy(false);
+    }
     load(true);
     if (acikHesap.current !== hesapId) return;   // pencere degisti: yazma
-    const sunucuToplam = Number(sonuc?.toplam);
     if (yeniKalemler) {
       setKalemler(yeniKalemler);
-      // Tutar kutusu yeni kalana gelir; elle yazilmis fark notu gecersizdir.
-      const tumu = yeniKalemler.reduce((t, k) => t + Number(k.final_price || 0) * Number(k.quantity || 0), 0);
-      const kalanYeni = yeniKalemler.reduce((t, k) => t + Number(k.final_price || 0) * kalanAdet(k), 0);
-      const odenmis = yeniKalemler.some(k => Number(k.odenen_adet) > 0);
-      const toplam = Number.isFinite(sunucuToplam) ? sunucuToplam : tumu;
-      const hedef = odenmis ? kalanYeni : toplam;
-      setModal(m => (m && m.id === hesapId ? { ...m, total: toplam } : m));
-      setSecim({});
-      setAmount(String(Math.round(usePoints && uyeId
-        ? Math.max(0, hedef - Math.min(Number(memberPts?.points || 0), Math.floor(hedef)))
-        : hedef)));
-      setFarkNedeni(""); setFarkTuru(null);
-    } else if (Number.isFinite(sunucuToplam)) {
-      // Kalemler okunamadi ama sunucu yeni toplami verdi: en azindan tutar dogru.
-      setModal(m => (m && m.id === hesapId ? { ...m, total: sunucuToplam } : m));
-      if (!kalemler.some(k => Number(k.odenen_adet) > 0)) {
-        setAmount(String(Math.round(usePoints && uyeId
-          ? Math.max(0, sunucuToplam - Math.min(Number(memberPts?.points || 0), Math.floor(sunucuToplam)))
-          : sunucuToplam)));
-        setFarkNedeni(""); setFarkTuru(null);
-      }
+      // Kasiyerin kalem secimi korunur; yalniz artik odenemeyen adet kirpilir.
+      setSecim(s => {
+        const y = {};
+        for (const [id, n] of Object.entries(s)) {
+          const k = yeniKalemler.find(x => x.id === id);
+          if (k && Number(k.final_price) > 0 && kalanAdet(k) > 0) y[id] = Math.min(Number(n) || 0, kalanAdet(k));
+        }
+        return y;
+      });
     }
+    if (Number.isFinite(sunucuToplam)) setModal(m => (m && m.id === hesapId ? { ...m, total: sunucuToplam } : m));
+    // Tutar kutusu bir sonraki cizimde guncel degerlerle yazilir (yukaridaki etki).
+    if (yeniKalemler || Number.isFinite(sunucuToplam)) setCycTazeTik(n => n + 1);
     if (hata) { uyar(h.ad + " yazılamadı: " + hata + (yeniKalemler ? " Liste yenilendi." : "")); return; }
     if (Number(sonuc?.uygulanan) === 0) uyar(h.ad + ": kalem değişmedi (ödenmiş, ikram ya da başka indirimli olabilir). Liste yenilendi.");
   };
@@ -828,7 +850,7 @@ export default function PaymentPage() {
               </div>
             )}
             {uyeId && memberPts && memberPts.points > 0 && !(memberPts.borc > 0.005) && method !== "debt" && (
-              <button onClick={() => setUsePoints(!usePoints)}
+              <button onClick={() => { if (!cycBusy) setUsePoints(!usePoints); }} disabled={cycBusy}
                 style={{width:"100%",marginBottom:12,padding:"12px 14px",display:"flex",justifyContent:"space-between",alignItems:"center",
                         background:usePoints?"#000":"#161616",color:"#FFFFFF",
                         border:"1px solid "+(usePoints?"#FFFFFF":"#2A2A2A"),borderRadius:10,fontSize:13,fontWeight:800,cursor:"pointer",fontFamily:"inherit"}}>

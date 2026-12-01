@@ -30,10 +30,43 @@ begin
     '\(coalesce\(oi\.final_price, 0\) \* coalesce\(oi\.quantity, 1\)\s*-\s*coalesce\(oi\.manual_discount, 0\)\)',
     'coalesce(oi.final_price, 0) * coalesce(oi.quantity, 1)');
   if v_yeni = v_tanim then
-    raise notice 'musteri_sepet_gonder: ifade bulunamadi (zaten duzeltilmis olabilir); degisiklik yok';
-    return;
+    -- Ifade yok. Hata hala tanimda duruyorsa (baska bicimde yazilmis) gocu
+    -- durdur: "uygulandi" gorunup hatayi birakmasin.
+    if position('- coalesce(oi.manual_discount' in v_tanim) > 0 then
+      raise exception 'musteri_sepet_gonder: beklenen ifade bulunamadi ama hata tanimda duruyor; elle bakilmali';
+    end if;
+    raise notice 'musteri_sepet_gonder: zaten duzeltilmis; degisiklik yok';
+  else
+    execute v_yeni;
+    raise notice 'musteri_sepet_gonder: hesap toplami duzeltildi';
   end if;
-  execute v_yeni;
-  raise notice 'musteri_sepet_gonder: hesap toplami duzeltildi';
 end
 $$;
+
+-- ----------------------------------------------------------------------------
+-- TEK SEFERLIK ONARIM: hatadan etkilenmis ACIK hesaplar.
+-- Yalniz hatanin tam izini tasiyan hesap duzeltilir: toplam, dogru toplamdan
+-- kalem indirimlerinin toplami kadar eksik. Indirimsiz, hesap indirimli
+-- (discount_amount) ya da kapanmis hesaba dokunulmaz. Tekrar calistirilabilir
+-- (ikinci calistirmada iz kalmaz).
+-- ----------------------------------------------------------------------------
+with h as (
+  select o.id,
+         coalesce(sum(case when coalesce(oi.is_treat, false) then 0
+                           else coalesce(oi.final_price, 0) * coalesce(oi.quantity, 1) end), 0) as dogru,
+         coalesce(sum(case when coalesce(oi.is_treat, false) then 0
+                           else coalesce(oi.manual_discount, 0) end), 0) as indirim
+    from public.orders o
+    join public.order_items oi on oi.order_id = o.id
+   where o.status::text in ('open', 'sent', 'preparing', 'ready')
+     and coalesce(o.discount_amount, 0) = 0
+   group by o.id, o.total
+)
+update public.orders o
+   set subtotal = h.dogru,
+       total    = h.dogru
+  from h
+ where o.id = h.id
+   and h.indirim > 0
+   and o.total = greatest(0, h.dogru - h.indirim)
+   and o.total <> h.dogru;
