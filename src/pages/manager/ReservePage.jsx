@@ -908,7 +908,17 @@ const bosEtkinlik = {
   warmup_name: "", warmup_start: "22:00", warmup_end: "00:00",
   capacity: 100, access_type: "open", min_tier: "bronze", min_trust: 0,
   rules: "", rules_en: "", rules_ru: "", note: "", color: "",
+  giris: "ucretsiz", giris_ucreti: "", ucretliydi: false,
 };
+
+// GIRIS (sahip 01.12.2026): "ucretsiz, uyelere ozel ve ucretli". Uyelere ozel
+// bugunku access_type = 'members_only'. Ucret Order'daki etkinlik_giris
+// tablosunda durur (20261202); etkinlik kimligiyle baglidir, bu yuzden
+// etkinlik ister eski rezervasyon veritabaninda ister Order'da olsun ayni
+// calisir. Ucret kisi basidir; menude kisi sayisiyla carpilip gosterilir.
+// Eski sitedeki "tier_restricted" (seviyeye gore) da uyelere ozeldir; kayitta
+// oldugu gibi korunur.
+const girisTuru = (e) => (e.access_type && e.access_type !== "open") ? "uye" : (Number(e.giris_ucreti) > 0 ? "ucretli" : "ucretsiz");
 
 function Etkinlikler({ uyar }) {
   const { yerel, db, yonetici, kaynakAyni } = useContext(RezCtx);
@@ -920,12 +930,20 @@ function Etkinlikler({ uyar }) {
   const [busy, setBusy] = useState(false);
   const [gecmisAcik, setGecmisAcik] = useState(false);
 
+  const [ucretOkunamadi, setUcretOkunamadi] = useState(false);
   const yukle = async () => {
-    const r = await db.from("events")
-      .select("id,name,genre,subtitle,date,time,time_end,warmup_name,warmup_start,warmup_end,capacity,approved_count,access_type,min_tier,min_trust,rules,rules_en,rules_ru,note,color,status,poster_thumb")
-      .order("date", { ascending: false }).limit(120);
-    if (r.error) { uyar("Etkinlikler okunamadı: " + personelHata(r.error), true); setListe([]); }
-    else setListe(r.data || []);
+    const [r, u] = await Promise.all([
+      db.from("events")
+        .select("id,name,genre,subtitle,date,time,time_end,warmup_name,warmup_start,warmup_end,capacity,approved_count,access_type,min_tier,min_trust,rules,rules_en,rules_ru,note,color,status,poster_thumb")
+        .order("date", { ascending: false }).limit(120),
+      supabase.from("etkinlik_giris").select("event_id, ucret"),
+    ]);
+    if (r.error) { uyar("Etkinlikler okunamadı: " + personelHata(r.error), true); setListe([]); return; }
+    // Ucret okunamazsa liste yine gelir; duzenleme ucreti yanlislikla silmesin
+    // diye form "ucretli" secenegini kilitler (ucretOkunamadi).
+    setUcretOkunamadi(!!u.error);
+    const ucret = u.error ? {} : Object.fromEntries((u.data || []).map(x => [x.event_id, Number(x.ucret) > 0 ? Number(x.ucret) : null]));
+    setListe((r.data || []).map(e => ({ ...e, giris_ucreti: ucret[e.id] ?? null })));
   };
   useEffect(() => { yukle(); }, []);
 
@@ -944,6 +962,8 @@ function Etkinlikler({ uyar }) {
       capacity: e.capacity || 100, access_type: e.access_type || "open", min_tier: e.min_tier || "bronze",
       min_trust: e.min_trust || 0, rules: e.rules || "", rules_en: e.rules_en || "", rules_ru: e.rules_ru || "",
       note: e.note || "", color: e.color || "",
+      giris: girisTuru(e), giris_ucreti: Number(e.giris_ucreti) > 0 ? String(e.giris_ucreti) : "",
+      ucretliydi: Number(e.giris_ucreti) > 0,
     });
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -967,23 +987,39 @@ function Etkinlikler({ uyar }) {
   const kaydet = async () => {
     const name = form.name.trim().toLocaleUpperCase("tr-TR"), cap = parseInt(form.capacity);
     if (!name || !form.date || !cap) return uyar("İsim, tarih ve kapasite zorunlu", true);
+    const ucret = form.giris === "ucretli" ? Math.round(Number(String(form.giris_ucreti).replace(",", ".")) * 100) / 100 : null;
+    if (form.giris === "ucretli" && !(ucret > 0 && ucret <= 100000)) return uyar("Ücretli girişte kişi başı tutarı yaz", true);
+    if (ucretOkunamadi && (form.giris === "ucretli" || form.ucretliydi)) return uyar("Giriş ücretleri okunamadı. Sayfayı yenileyip tekrar dene.", true);
     setBusy(true);
     if (!(await kaynakAyni())) { setBusy(false); return; }
     const ortak = {
       name, genre: form.genre.trim(), subtitle: form.subtitle.trim(), date: form.date, time: form.time,
       time_end: form.time_end || null, warmup_name: form.warmup_name.trim() || null,
       warmup_start: form.warmup_start || null, warmup_end: form.warmup_end || null,
-      capacity: cap, access_type: form.access_type || "open",
+      capacity: cap,
+      access_type: form.giris !== "uye" ? "open" : (form.access_type && form.access_type !== "open" ? form.access_type : "members_only"),
       ...(yerel ? {} : { min_tier: form.min_tier || "bronze", min_trust: parseInt(form.min_trust) || 0 }),
       rules: form.rules.trim(), rules_en: form.rules_en.trim() || null, rules_ru: form.rules_ru.trim() || null,
       note: form.note.trim() || null, color: form.color || null,
     };
     const r = duzenlenen
       ? await db.from("events").update(ortak).eq("id", duzenlenen)
-      : await db.from("events").insert({ ...ortak, approved_count: 0, poster_thumb: null, poster_blur: null, status: "active" });
+      : await db.from("events").insert({ ...ortak, approved_count: 0, poster_thumb: null, poster_blur: null, status: "active" }).select("id").single();
+    if (r.error) { setBusy(false); return uyar("Kaydedilemedi: " + personelHata(r.error), true); }
+    // Giris ucreti: ucretli secildiyse ya da once ucretliydi (ucretsize donus).
+    // Ucretsiz etkinlik icin satir acilmaz.
+    const eventId = duzenlenen || r.data?.id;
+    let ucretHata = null;
+    if (ucret != null || form.ucretliydi) {
+      if (!eventId) ucretHata = "etkinlik kimliği alınamadı";
+      else {
+        const u = await supabase.from("etkinlik_giris").upsert({ event_id: eventId, ucret }, { onConflict: "event_id" });
+        if (u.error) ucretHata = personelHata(u.error);
+      }
+    }
     setBusy(false);
-    if (r.error) return uyar("Kaydedilemedi: " + personelHata(r.error), true);
-    uyar(duzenlenen ? "Güncellendi ✓" : "Etkinlik oluşturuldu ✓");
+    if (ucretHata) uyar((duzenlenen ? "Güncellendi" : "Etkinlik oluşturuldu") + " ama giriş ücreti kaydedilemedi: " + ucretHata, true);
+    else uyar(duzenlenen ? "Güncellendi ✓" : "Etkinlik oluşturuldu ✓");
     iptal(); yukle(); siteyeGonder();
   };
 
@@ -1013,10 +1049,18 @@ function Etkinlikler({ uyar }) {
           <Field label="KAPASİTE"><SayiGirisi kip="tam" min={1} value={form.capacity ?? ""} onChange={v => setForm(f => ({ ...f, capacity: v }))} style={inputS} /></Field>
           <Field label="BAŞLANGIÇ"><input type="time" {...F("time")} /></Field>
           <Field label="BİTİŞ"><input type="time" {...F("time_end")} /></Field>
-          {/* Uyelere ozel etkinlik: uye girisi olan her kurulumda. Seviye ve
-              guven puani yalniz rezervasyon sitesinde (kopru) vardi. */}
-          {(!yerel || ozellik("uyelik")) && (
-          <Field label="ERİŞİM"><select {...F("access_type")}><option value="open">Herkese açık</option><option value="members_only">Yalnız üyeler</option></select></Field>
+          {/* GIRIS: ucretsiz / uyelere ozel / ucretli (sahip 01.12). Uyelere
+              ozel yalniz uye girisi olan kurulumda. Seviye ve guven puani
+              yalniz rezervasyon sitesinde (kopru) vardi. */}
+          <Field label="GİRİŞ">
+            <select value={form.giris} onChange={ev => setForm(f => ({ ...f, giris: ev.target.value }))} style={inputS}>
+              <option value="ucretsiz">Ücretsiz</option>
+              {(!yerel || ozellik("uyelik") || form.giris === "uye") && <option value="uye">Üyelere özel</option>}
+              <option value="ucretli">Ücretli</option>
+            </select>
+          </Field>
+          {form.giris === "ucretli" && (
+          <Field label="KİŞİ BAŞI GİRİŞ (₺)"><SayiGirisi kip="para" min={0} value={form.giris_ucreti ?? ""} onChange={v => setForm(f => ({ ...f, giris_ucreti: v }))} style={inputS} /></Field>
           )}
           {!yerel && <>
           <Field label="EN DÜŞÜK SEVİYE"><select {...F("min_tier")}>{Object.entries(SEVIYE).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
@@ -1068,6 +1112,7 @@ function EtkinlikKart({ e, duzenle, sil, busy, gecmis, yetkili = true }) {
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <div style={{ fontWeight: 700, fontSize: 14 }}>{e.name}</div>
           {e.access_type === "members_only" && <span style={{ fontSize: 10, color: C.warn }}>ÜYELERE</span>}
+          {e.access_type !== "members_only" && Number(e.giris_ucreti) > 0 && <span style={{ fontSize: 10, color: C.warn }}>GİRİŞ ₺{Number(e.giris_ucreti).toLocaleString("tr-TR")}</span>}
           {e.status !== "active" && <span style={{ fontSize: 10, color: C.down }}>{e.status}</span>}
         </div>
         <div style={{ fontSize: 12, color: C.muted, marginTop: 2 }}>{e.genre ? e.genre + " · " : ""}{fmtTarih(e.date)}{e.time ? " · " + e.time : ""}{e.time_end ? "–" + e.time_end : ""}</div>

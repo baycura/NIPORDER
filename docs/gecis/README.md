@@ -5,11 +5,11 @@ Bu klasördeki dosyalar **kendiliğinden uygulanmaz**. Göçüş yalnız
 
 | Dosya | Ne zaman | Ne yapılır |
 |---|---|---|
-| `kvkk_rezervasyon_surumu.sql.taslak` | Geçiş günü, geçişten ÖNCE | `SURUM_TARIHI` yerine o günün tarihi (YYYY-AA-GG) yazılır. Dosya `supabase/migrations/<tarih>_kvkk_rezervasyon.sql` adıyla kopyalanır ve birleştirilir. Üyeler ilk girişte yeni metni görür ve bir kez işaretler. |
+| `kvkk_rezervasyon_surumu.sql.taslak` | **YAPILDI (02.12.2026)** | `supabase/migrations/20261202_kvkk_rezervasyon.sql` olarak yayınlandı (menü formu misafir adlarını almaya başladı). Geçiş günü tekrar edilmez. |
 
 Geçiş sırası (`docs/isletme-profili.md` içindeki "Geçiş (Aşama 3)" maddesi):
 
-1. KVKK sürümü yayınlanır (yukarıdaki dosya).
+1. ~~KVKK sürümü yayınlanır~~ — 02.12.2026'da yapıldı.
 2. Order veritabanında, SQL oturumunda: `select public.nip_rez_gecis_yap(true);`
 3. Kontrol: panel (Rezervasyon), menü (rezervasyon talebi), web sitesi
    (parti listesi, üyenin "rezervasyonlarım" ekranı).
