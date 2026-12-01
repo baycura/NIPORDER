@@ -259,6 +259,16 @@
   işaretli rezervasyona giriş hiçbir istemciden yazılamaz
   (`nip_rez_gelmedi_koru` tetiği). Göç: `20261112_gelmedi_fonksiyon.sql`.
 
+## Müşteri menüsü önce mutfak (sahip, 2026-12-01)
+- "Menüyü açtıklarında insanlar önce mutfak çıksın." Müşteri menüsünde Mutfak
+  sekmesi en başta ve menü onunla açılır. Personelin sipariş ekranındaki sıra
+  değişmez (veritabanındaki sıra aynı).
+- Mutfak sekmesi adla değil yapıyla bulunur: Döner mutfağının Paris menüsüne
+  açılan kategorileri (`show_in_paris_menu`) hangi üst kategorinin altındaysa o
+  (`src/lib/mutfakOnce.js`). Mutfakta o an sipariş edilebilir hiçbir ürün yoksa
+  menü bir sonraki sekmeyle açılır (bugün ev yapımı tatlılar saat sınırsız
+  olduğu için mutfak hep açıktır).
+
 ## Rezervasyon formu: giriş türü ve misafir adları (sahip, 2026-12-01)
 - **İstek:** web sitesindeki pencere "Walk-in · ₺150 / guest" yazıyordu; girişler
   ücretsiz. Kimle geleceğini sormadan önce kişi sayısı, sonra her kişinin adı ve

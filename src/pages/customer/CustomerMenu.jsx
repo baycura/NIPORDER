@@ -8,6 +8,7 @@ import { optionMod } from "../../lib/productOptions.js";
 import { PHONE_CODES, toE164 } from "../../lib/phoneCodes.js";
 import { errorText } from "../../lib/errorText.js";
 import { ozellik, MARKA, rezervasyonYerel, PROFIL } from "../../lib/profil.js";
+import { mutfakUstKimligi, mutfakOneAl, mutfakAcikMi, ilkSekme } from "../../lib/mutfakOnce.js";
 import { euroKuru, euroGosterilsin, euroAdimi, euroYaz } from "../../lib/euro.js";
 import { STORE_SLUG } from "../../lib/stores.js";
 import { girisDonusAdresi } from "../../lib/girisDonus.js";
@@ -1354,10 +1355,15 @@ export default function CustomerMenu() {
       // Happy hour fiyatlari: kasa ile ayni hesap (src/lib/happyHour.js)
       setHhProductPrices(happyHourPrices(finalProds, hhRules, new Date()));
       setHhKurallar(hhRules || []);
-      // Ilk sekme: alt kategori degil, ust kategori secilir
+      // Ilk sekme: alt kategori degil, ust kategori secilir. MUTFAK ONCE
+      // (sahip 01.12): mutfakta su an siparis edilebilir urun varsa menu
+      // Mutfak sekmesiyle acilir; mutfak kapaliysa bir sonraki ust sekmeyle.
       if (!selectedCat) {
-        const firstTop = finalCatsAfterSchedule.find(c => !c.parent_id && !c.show_in_shop);
-        if (firstTop) setSelectedCat(firstTop.id);
+        const ustler = finalCatsAfterSchedule.filter(c => !c.parent_id && !c.show_in_shop);
+        const mutfakId = mutfakUstKimligi(finalCatsAfterSchedule.filter(c => !c.show_in_shop));
+        const acik = mutfakAcikMi(mutfakId, finalCatsAfterSchedule, finalProds, hiddenProdIds, new Date());
+        const ilk = ilkSekme(ustler, mutfakId, acik);
+        if (ilk) setSelectedCat(ilk);
       }
     } catch (e) { console.error("Menu load error", e); if (!menuKuruldu) setYukHata(true); }
     setLoading(false);
@@ -1619,9 +1625,11 @@ export default function CustomerMenu() {
   // Ust sekmeler: parent_id bos olanlar. Ust kategorisi bu listede olmayan bir
   // alt kategori de sekme olur — aksi halde hicbir yerde gorunmezdi. (Doner
   // menusunde "Yiyecekler"in ust kategorisi Paris'te; oradan bakinca yetim kalir.)
+  // MUTFAK ONCE (sahip 01.12): mutfak sekmesi en basta (yalniz musteri menusu).
   const visibleCategories = useMemo(() => {
     const ids = new Set(menuCategories.map(c => c.id));
-    return menuCategories.filter(c => !c.parent_id || !ids.has(c.parent_id));
+    const ustler = menuCategories.filter(c => !c.parent_id || !ids.has(c.parent_id));
+    return mutfakOneAl(ustler, mutfakUstKimligi(menuCategories));
   }, [menuCategories]);
 
   // Ust kategori -> alt kategorileri (sort_order'a gore)
