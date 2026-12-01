@@ -1,34 +1,40 @@
-// CYCLIST INDIRIMI — kasada tek dokunus (sahip 28.11.2026).
+// CYCLIST INDIRIMI — kasada tek dokunus (sahip 28.11 ve 01.12.2026).
 //
 // "Uygulama kullanmayıp sipariş veren eski müşterilerimiz için ... indirim
 // sekmesine cyclist beer ve cyclist filter seçenekli, sadece bira ve filtrede
-// indirim yapma tuşu."
+// indirim yapma tuşu." — "Cyclist birayı 150'ye, filtreyi 120'ye içiyor."
+// — "Bu indirimi kimse görmeyecek; sadece kasadaki kasiyer hızlı ödeme
+// alırken kısayol tuşu olacak."
 //
-// NE YAPAR: uye OLMAYAN hesabin bira / filtre kalemini UYE FIYATINA indirir.
-// Uye fiyati happy_hour_rules'tan gelir ve kasadaki happy hour hesabiyla AYNI
-// fonksiyonla bulunur (lib/happyHour.js); burada ayri fiyat tutulmaz. Sahip
-// Happy Hour sayfasinda uye fiyatini degistirince dugme de degisir.
+// NE YAPAR: Odeme al penceresinde kasiyer dokunur; hesaptaki bira / filtre
+// kalemi SABIT Cyclist fiyatina iner. Musteri menusunde, sipariste, fiste bu
+// dugme yoktur. Fiyat saatten bagimsizdir.
 //
 // Canli kayitlar (Ekim–Kasim 2026) ayni seyi elle yapiyordu: kasiyer tutari
-// dusurup "Happy hour" / "Bisikletçi" yaziyordu (Bud 50 cl ₺280 -> ₺200,
-// Filtre ₺180 -> ₺150 / Pazar sabahi ₺120). O yol indirimi hesaptaki BUTUN
-// kalemlere dagitiyordu; bu yol yalniz bira / filtre kalemine yazar.
+// dusurup "Happy hour" / "Bisikletçi" yaziyordu. O yol indirimi hesaptaki
+// BUTUN kalemlere dagitiyordu; bu yol yalniz bira / filtre kalemine yazar.
 //
-// HANGI SAAT: kalemin SIPARIS EDILDIGI an (created_at). Uye de fiyati
-// siparis aninda alir; 20:00'de icip 23:00'te odeyen ayni fiyati gorur.
-//
-// HANGI URUN: o an UYE FIYATI olan urunlerden
+// HANGI URUN: uye fiyati tanimli urunler (Happy Hour sayfasindaki etkin bir
+// kuralda ya da urunun kendi happy hour alaninda fiyati olan; saat onemli
+// degil). 01.12.2026 itibariyla: Bud Fıçı 50 cl ve Filtre Kahve.
 //   beer   -> kategorisinin adinda "bira" / "beer" gecen
 //   filter -> adinda "filtre" / "filter" gecen
-// Uye fiyati olmayan urune (sise bira, 33 cl) dokunulmaz.
-import { happyHourPrices } from "./happyHour.js";
+// Uye fiyati tanimsiz urune (sise bira, 33 cl, Specialty Filter) dokunulmaz.
+//
+// YENI FIYAT = Cyclist fiyati + secilmis seceneklerin fiyat farki.
+//
+// DOKUNULMAYAN KALEM: baska nedenle elle indirim almis kalem (kasiyerin ya da
+// garsonun verdigi indirim silinmesin), ikram, bir adedi bile odenmis kalem,
+// zaten Cyclist fiyatinda ya da daha ucuz olan kalem (uye, kampanya).
+import { optionMod } from "./productOptions.js";
 import { sadelestir } from "./stockCount.js";
 
+// Fiyatlar sahibin karari (01.12.2026). Degisirse yalniz burasi degisir.
 export const CYCLIST_TURLERI = [
-  { tur: "beer", ad: "Cyclist Beer" },
-  { tur: "filter", ad: "Cyclist Filter" },
+  { tur: "beer", ad: "Cyclist Beer", fiyat: 150 },
+  { tur: "filter", ad: "Cyclist Filter", fiyat: 120 },
 ];
-const adOf = (tur) => CYCLIST_TURLERI.find(t => t.tur === tur)?.ad || null;
+const turOf = (tur) => CYCLIST_TURLERI.find(t => t.tur === tur) || null;
 
 export function cyclistTuru(urun, kategori) {
   if (!urun) return null;
@@ -38,10 +44,21 @@ export function cyclistTuru(urun, kategori) {
   return null;
 }
 
+// Urunun herhangi bir saatte uye fiyati var mi (etkin kural ya da urun alani).
+export function uyeFiyatliMi(urun, kurallar) {
+  if (!urun?.id) return false;
+  const kuralda = (kurallar || []).some(r => {
+    const v = r?.product_overrides?.[urun.id];
+    return v != null && v !== "" && Number.isFinite(Number(v));
+  });
+  const alanda = !!urun.hh_enabled && urun.hh_price != null && urun.hh_price !== "";
+  return kuralda || alanda;
+}
+
 const yuv = (x) => Math.round(Number(x) || 0);
 
-// kalemler : order_items satirlari (id, product_id, product_price, final_price,
-//            manual_discount, discount_note, quantity, odenen_adet, is_treat, created_at)
+// kalemler : order_items satirlari (id, product_id, final_price, manual_discount,
+//            discount_note, quantity, odenen_adet, is_treat, selected_options)
 // urunler  : { [id]: urun }   kategoriler : { [id]: kategori }   kurallar : happy_hour_rules
 // Doner: { beer: {...}, filter: {...} } — her biri:
 //   uygulanabilir : [{ id, indirim, adet }]  simdi yazilabilecek kalemler (adet basina TL)
@@ -58,27 +75,21 @@ export function cyclistHesap(kalemler, urunler, kategoriler, kurallar) {
     const adet = Number(k.quantity) || 0;
     // Ikram ve bir adedi bile odenmis kalem degismez (sunucu da atlar).
     if (k.is_treat || adet <= 0 || Number(k.odenen_adet) > 0) return;
-    const h = sonuc[tur];
+    const h = sonuc[tur], t = turOf(tur);
     const final = yuv(k.final_price), elle = yuv(k.manual_discount);
-    if (elle > 0 && k.discount_note === adOf(tur)) {
-      h.uygulanmis.push({ id: k.id, indirim: elle, adet });
-      h.uygulanmisToplam += elle * adet;
+    if (elle > 0) {
+      if (k.discount_note === t.ad) {
+        h.uygulanmis.push({ id: k.id, indirim: elle, adet });
+        h.uygulanmisToplam += elle * adet;
+      }
+      // Baska nedenle verilmis indirim oldugu gibi kalir (sunucu da dokunmaz).
       return;
     }
-    if (final <= 0) return;
-    const zaman = k.created_at ? new Date(k.created_at) : new Date();
-    const uye = happyHourPrices([urun], kurallar || [], zaman)[urun.id];
-    if (uye == null || !Number.isFinite(Number(uye))) return;
-    const liste = yuv(k.product_price) || yuv(urun.price);
-    const taban = final + elle;               // indirimsiz, siparis anindaki fiyat
-    // Liste fiyatinin ALTINDA acilmis kalem zaten ozel fiyat almis (uye,
-    // happy hour, kampanya): ikinci kez indirilmez.
-    if (liste <= 0 || taban < liste) return;
-    // Secenek farki (taban − liste) korunur; uye fiyati yalniz urunun kendisine.
-    const yeniFinal = Math.max(0, yuv(uye) + (taban - liste));
-    if (yeniFinal >= final) return;           // elle verilmis indirim daha buyuk
-    const indirim = taban - yeniFinal;
-    h.uygulanabilir.push({ id: k.id, indirim, adet });
+    if (final <= 0 || !uyeFiyatliMi(urun, kurallar)) return;
+    const yeniFinal = Math.max(0, Math.round(t.fiyat + optionMod(urun, k.selected_options)));
+    // Kalem zaten Cyclist fiyatinda ya da daha ucuz (uye, kampanya, ozel fiyat).
+    if (yeniFinal >= final) return;
+    h.uygulanabilir.push({ id: k.id, indirim: final - yeniFinal, adet });
     h.toplam += (final - yeniFinal) * adet;
   });
   return sonuc;

@@ -79,12 +79,17 @@ export default function PaymentPage() {
   // Acik penceredeki hesabin kalemleri ve kasiyerin sectikleri
   const [kalemler, setKalemler] = useState([]);
   const [secim, setSecim] = useState({});   // { order_item_id: adet }
-  // CYCLIST INDIRIMI (sahip 28.11): uye olmayan hesabin bira / filtre kalemini
-  // tek dokunusla uye fiyatina indirir. Urun, kategori ve uye fiyati kurallari
-  // bir kez okunur; hesap lib/cyclist.js icinde.
+  // CYCLIST INDIRIMI (sahip 28.11 / 01.12): kasiyerin kisayolu. Hesaptaki bira /
+  // filtre kalemini tek dokunusla sabit Cyclist fiyatina indirir (bira 150,
+  // filtre 120). Urun, kategori ve uye fiyati kurallari bir kez okunur; hesap
+  // lib/cyclist.js icinde. Musteri bu dugmeyi hicbir yerde gormez.
   const [cyc, setCyc] = useState({ urunler: {}, kategoriler: {}, kurallar: [] });
   const [cycBusy, setCycBusy] = useState(false);
-  const cycSonAn = useRef(0);   // son Cyclist yaziminin bittigi an (ms)
+  const cycSonAn = useRef({});  // { tur: son yazimin bittigi an (ms) } — tur basina
+  // Acik odeme penceresinin hesabi. Ag cevabi geldiginde pencere degismisse
+  // (Vazgeç + baska masa) eski cevap yeni pencereye yazilmaz.
+  const acikHesap = useRef(null);
+  useEffect(() => { acikHesap.current = modal?.id || null; }, [modal]);
   // Borclular: tahsilat kasada alinir (20261013_borc_tahsilat.sql).
   const [bildirim, setBildirim] = useState(null);   // { metin, id } — kisa yazi
   const [acikKaldi, setAcikKaldi] = useState(null); // { ad, alinan, kalan } — kalici serit
@@ -101,10 +106,10 @@ export default function PaymentPage() {
   const borcAcik = borclular.filter(b => Number(b.bakiye) > 0.005);
 
   // Cyclist indirimi icin urun / kategori / uye fiyati kurallari. Hata sessiz:
-  // dugmeler cikmaz, tahsilat eskisi gibi calisir. Kural sorgusu Siparis
-  // ekranindakiyle AYNI (sira dahil): iki ekran ayni uye fiyatini bulmali.
+  // dugmeler cikmaz, tahsilat eskisi gibi calisir. Kurallar yalniz "bu urunun
+  // uye fiyati var mi" sorusu icin okunur (Siparis ekraniyla ayni sorgu).
   const cyclistYukle = () => Promise.all([
-    supabase.from("products").select("id, name, price, category_id, hh_enabled, hh_price, hh_start, hh_end, hh_days"),
+    supabase.from("products").select("id, name, price, category_id, options_config, hh_enabled, hh_price"),
     supabase.from("categories").select("id, name"),
     supabase.from("happy_hour_rules").select("*").eq("is_active", true),
   ]).then(([u, k, r]) => {
@@ -183,7 +188,7 @@ export default function PaymentPage() {
   // yontem: "Borca aktar" pencereyi Borc secili acar. Varsayilan kart
   // (20261002 karari); eskiden burada "cash" yaziliyordu ve useState'teki
   // kart varsayilanini her pencerede eziyordu.
-  const KALEM_ALANLARI = "id, product_id, product_name, variant_name, product_price, final_price, manual_discount, discount_note, quantity, odenen_adet, is_treat, created_at";
+  const KALEM_ALANLARI = "id, product_id, product_name, variant_name, product_price, final_price, manual_discount, discount_note, quantity, odenen_adet, is_treat, selected_options, created_at";
   const kalemleriOku = (orderId) => supabase.from("order_items").select(KALEM_ALANLARI)
     .eq("order_id", orderId).order("created_at")
     .then(({ data, error }) => (error ? null : (data || [])));
@@ -195,7 +200,9 @@ export default function PaymentPage() {
     setKalemler([]); setSecim({});
     // Kalemler her zaman okunur: bolunmus odeme kapali olsa da Cyclist
     // indirimi kalemlere bakar. Bolme arayuzu yine BOL'a baglidir.
-    kalemleriOku(o.id).then(liste => { if (liste) setKalemler(liste); });
+    // Cevap geldiginde pencere hala bu hesapsa yazilir (hizli masa degisimi).
+    acikHesap.current = o.id;
+    kalemleriOku(o.id).then(liste => { if (liste && acikHesap.current === o.id) setKalemler(liste); });
     setModal(o); setMethod(yontem);
     setAmount(String(kalan != null && kalan > 0 ? Math.round(kalan) : (o.total || 0)));
     // Borca aktarirken kisi aramasi hesabin adiyla baslar: kisi kayitliysa
@@ -474,9 +481,10 @@ export default function PaymentPage() {
   // GERI ALIR. Sunucu kalemleri ve hesap toplamini tek islemde yazar.
   const cyclistUygula = async (tur) => {
     if (cycBusy || busy || !modal) return;
-    // Dugme ac/kapa calisir: cift dokunus indirimi yazip hemen geri alirdi.
-    // Yazimdan sonraki kisa surede gelen dokunus sayilmaz.
-    if (Date.now() - cycSonAn.current < 1200) return;
+    // Dugme ac/kapa calisir: ayni dugmeye cift dokunus indirimi yazip hemen
+    // geri alirdi. Ayni turun yaziminden sonraki kisa surede gelen dokunus
+    // sayilmaz; obur tur etkilenmez (bira yazildi, hemen filtre: calisir).
+    if (Date.now() - (cycSonAn.current[tur] || 0) < 1200) return;
     const h = cyclist[tur], hesapId = modal.id;
     const geriAl = h.uygulanabilir.length === 0;
     const liste = geriAl
@@ -484,30 +492,47 @@ export default function PaymentPage() {
       : h.uygulanabilir.map(k => ({ id: k.id, indirim: k.indirim }));
     if (!liste.length) return;
     setCycBusy(true);
-    const { data, error } = await supabase.rpc("nip_kalem_indirim_toplu", {
-      p_order_id: hesapId, p_kalemler: liste, p_not: h.ad,
-    });
-    if (error) { setCycBusy(false); uyar(h.ad + " yazılamadı: " + error.message); return; }
-    const sonuc = Array.isArray(data) ? data[0] : data;
+    let sonuc = null, hata = null;
+    try {
+      const { data, error } = await supabase.rpc("nip_kalem_indirim_toplu", {
+        p_order_id: hesapId, p_kalemler: liste, p_not: h.ad,
+      });
+      if (error) hata = error.message; else sonuc = Array.isArray(data) ? data[0] : data;
+    } catch (e) { hata = e?.message || String(e); }
+    // Her cikista (hata dahil) kalemler yeniden okunur: istek sunucuda yazilmis
+    // ama cevap kaybolmus olabilir; ekran ve tutar kutusu gercegi gostersin.
     const yeniKalemler = await kalemleriOku(hesapId);
-    cycSonAn.current = Date.now();
+    cycSonAn.current = { ...cycSonAn.current, [tur]: Date.now() };
     setCycBusy(false);
-    const toplam = Number(sonuc?.toplam);
-    setModal(m => (m && m.id === hesapId && Number.isFinite(toplam) ? { ...m, total: toplam } : m));
+    load(true);
+    if (acikHesap.current !== hesapId) return;   // pencere degisti: yazma
+    const sunucuToplam = Number(sonuc?.toplam);
     if (yeniKalemler) {
       setKalemler(yeniKalemler);
       // Tutar kutusu yeni kalana gelir; elle yazilmis fark notu gecersizdir.
+      const tumu = yeniKalemler.reduce((t, k) => t + Number(k.final_price || 0) * Number(k.quantity || 0), 0);
       const kalanYeni = yeniKalemler.reduce((t, k) => t + Number(k.final_price || 0) * kalanAdet(k), 0);
       const odenmis = yeniKalemler.some(k => Number(k.odenen_adet) > 0);
-      const hedef = odenmis ? kalanYeni : (Number.isFinite(toplam) ? toplam : kalanYeni);
+      const toplam = Number.isFinite(sunucuToplam) ? sunucuToplam : tumu;
+      const hedef = odenmis ? kalanYeni : toplam;
+      setModal(m => (m && m.id === hesapId ? { ...m, total: toplam } : m));
       setSecim({});
       setAmount(String(Math.round(usePoints && uyeId
         ? Math.max(0, hedef - Math.min(Number(memberPts?.points || 0), Math.floor(hedef)))
         : hedef)));
       setFarkNedeni(""); setFarkTuru(null);
+    } else if (Number.isFinite(sunucuToplam)) {
+      // Kalemler okunamadi ama sunucu yeni toplami verdi: en azindan tutar dogru.
+      setModal(m => (m && m.id === hesapId ? { ...m, total: sunucuToplam } : m));
+      if (!kalemler.some(k => Number(k.odenen_adet) > 0)) {
+        setAmount(String(Math.round(usePoints && uyeId
+          ? Math.max(0, sunucuToplam - Math.min(Number(memberPts?.points || 0), Math.floor(sunucuToplam)))
+          : sunucuToplam)));
+        setFarkNedeni(""); setFarkTuru(null);
+      }
     }
-    if (Number(sonuc?.uygulanan) === 0) uyar(h.ad + ": kalem değişmedi (ödenmiş ya da ikram olabilir). Liste yenilendi.");
-    load(true);
+    if (hata) { uyar(h.ad + " yazılamadı: " + hata + (yeniKalemler ? " Liste yenilendi." : "")); return; }
+    if (Number(sonuc?.uygulanan) === 0) uyar(h.ad + ": kalem değişmedi (ödenmiş, ikram ya da başka indirimli olabilir). Liste yenilendi.");
   };
 
   // Dugme neden basilmiyor: completePayment'taki uc kontrolun AYNISI, sirasi
@@ -657,7 +682,7 @@ export default function PaymentPage() {
             // Dolu formu karartiya dokunmak SILMEZ (secili kalemler, fark nedeni,
             // secilen kisi, yarim yazilmis yeni kisi); onu yalniz "Vazgeç" kapatir.
             const kirli = secimListesi.length > 0 || !!farkNedeni.trim() || !!customerId || !!yeniKisi;
-            if (!kirli && !busy) setModal(null);
+            if (!kirli && !busy && !cycBusy) setModal(null);
           }} style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.75)",display:"flex",alignItems:"flex-end",justifyContent:"center",zIndex:100}}>
           <div onClick={e=>e.stopPropagation()} style={{background:"#161616",border:"1px solid #2A2A2A",borderRadius:"16px 16px 0 0",padding:20,width:"100%",maxWidth:500,maxHeight:"90vh",overflowY:"auto"}}>
             <div style={{fontSize:18,fontWeight:800,color:"#F0EDE8",marginBottom:16}}>Ödeme al</div>
@@ -817,10 +842,10 @@ export default function PaymentPage() {
                 <span style={{color:"#FFFFFF",fontWeight:800}}>Nakit/kart: ₺{Math.max(0, Number(modal.total||0) - ptsCover(modal))}</span>
               </div>
             )}
-            {/* ---- CYCLIST INDIRIMI: yalniz bira / filtre kalemi, uye fiyatina ---- */}
+            {/* ---- CYCLIST INDIRIMI: kasiyer kisayolu, yalniz bira / filtre kalemi ---- */}
             {cyclistGorunur && (
               <div data-cyclist style={{marginBottom:12,padding:"11px 13px",background:"#0C0C0C",border:"1px solid #2A2A2A",borderRadius:10}}>
-                <div style={{fontSize:12,color:"#888",fontWeight:600,marginBottom:8}}>Cyclist indirimi — yalnız bira / filtre, üye fiyatına iner</div>
+                <div style={{fontSize:12,color:"#888",fontWeight:600,marginBottom:8}}>Cyclist indirimi — bira ₺{CYCLIST_TURLERI.find(t => t.tur === "beer").fiyat}, filtre ₺{CYCLIST_TURLERI.find(t => t.tur === "filter").fiyat}</div>
                 <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
                   {CYCLIST_TURLERI.map(t => {
                     const h = cyclist[t.tur];
@@ -978,10 +1003,10 @@ export default function PaymentPage() {
 
 
             <div style={{display:"flex",gap:8}}>
-              <button onClick={() => setModal(null)} style={{flex:1,padding:"14px",background:"transparent",color:"#888",border:"1px solid #333",borderRadius:10,fontSize:14,fontWeight:700,cursor:"pointer"}}>Vazgeç</button>
-              <button onClick={completePayment} disabled={busy || !!engel}
+              <button onClick={() => setModal(null)} disabled={cycBusy} style={{flex:1,padding:"14px",background:"transparent",color:"#888",border:"1px solid #333",borderRadius:10,fontSize:14,fontWeight:700,cursor:cycBusy?"wait":"pointer",opacity:cycBusy?0.6:1}}>Vazgeç</button>
+              <button onClick={completePayment} disabled={busy || cycBusy || !!engel}
                 style={{flex:2,padding:"14px",border:"none",borderRadius:10,fontSize:14,fontWeight:800,
-                        fontFamily:"inherit",opacity:busy?0.6:1,
+                        fontFamily:"inherit",opacity:(busy||cycBusy)?0.6:1,
                         background:engel?"#242424":"#FFFFFF",
                         color:engel?"#8A8580":"#000",
                         cursor:engel?"default":"pointer"}}>

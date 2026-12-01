@@ -130,26 +130,43 @@
   özel · 09:30–24:00 arası ₺150". Başlangıçtaki "00:00" aynen kalır.
 - Kurallar panelden yönetilir: Panel → Happy Hour.
 
-## Cyclist indirimi — kasada tek dokunuş (sahip, 2026-11-28)
+## Cyclist indirimi — kasiyerin kısayolu (sahip, 2026-11-28 / 12-01)
 - **İstek:** uygulamayı kullanmayan eski müşteride (bisikletçi) kasiyer tutarı
-  elle düşürüp neden yazıyordu. Kasım kayıtları: "Happy hour" / "Bisikletçi"
-  notuyla hep Bud 50 cl ₺280→₺200 ve Filtre ₺180→₺150 (Pazar sabahı ₺120).
-  O yol indirimi hesaptaki bütün ürünlere dağıtıyordu.
+  elle düşürüp neden yazıyordu. O yol indirimi hesaptaki bütün ürünlere
+  dağıtıyordu. Sahip (01.12): "Cyclist birayı 150'ye, filtreyi 120'ye içiyor."
+  "Bu indirimi kimse görmeyecek; sadece kasadaki kasiyer hızlı ödeme alırken
+  kısayol tuşu olacak."
 - **Şimdi:** Kasa → "Ödeme al" penceresinde iki düğme: **Cyclist Beer** ve
-  **Cyclist Filter**. Dokununca yalnız bira / filtre kalemi üye fiyatına iner,
-  tutar kendiliğinden düşer, neden yazılmaz. İkinci dokunuş geri alır.
-- **Fiyat ayrı tutulmaz:** üye fiyatı Happy Hour sayfasındaki kurallardan
-  gelir (`lib/happyHour.js`, kasadaki hesapla aynı). Kalemin SİPARİŞ saatine
-  bakılır. Üye fiyatı olmayan ürüne (şişe bira, 33 cl) düğme çıkmaz; başka
-  biraya da çıksın istenirse o biraya Happy Hour sayfasında üye fiyatı yazılır.
-- **Hangi ürün:** bira = kategorisinin adında "bira" geçen; filtre = adında
-  "filtre" geçen (`lib/cyclist.js`).
-- **Dokunulmayanlar:** üye hesabı (kalem zaten üye fiyatında), ikram, bir
-  adedi ödenmiş kalem, daha büyük elle indirimi olan kalem.
+  **Cyclist Filter**. Dokununca yalnız bira / filtre kalemi sabit Cyclist
+  fiyatına iner: **bira ₺150, filtre ₺120**, saat fark etmez. Tutar
+  kendiliğinden düşer, neden yazılmaz. İkinci dokunuş geri alır. Müşteri
+  menüsünde, siparişte, fişte bu düğme yoktur.
+- **Fiyat:** `lib/cyclist.js` içindeki `CYCLIST_TURLERI` (tek yer). Seçilmiş
+  seçeneğin fiyat farkı (ör. yulaf sütü) korunur ve eklenir.
+- **Hangi ürün:** üye fiyatı tanımlı bira / filtre (Happy Hour sayfasında
+  etkin bir kuralda fiyatı olan). 01.12 itibariyla **Bud Fıçı 50 cl** ve
+  **Filtre Kahve**. Bira = kategorisinin adında "bira" ya da "beer" geçen;
+  filtre = adında "filtre" ya da "filter" geçen. Şişe bira, Bud 33 cl,
+  Specialty Filter, Ice Filter'a düğme çıkmaz; başka ürüne de çıksın
+  istenirse o ürüne Happy Hour sayfasında üye fiyatı yazılır.
+- **Üye hesabında:** kalem zaten ₺150 / ₺120 ya da daha ucuzsa düğme çıkmaz.
+  Üye fiyatı daha yüksekse (Pzt–Cmt bira ₺200) düğme farkı gösterir; kasiyer
+  bisikletçiyse dokunur.
+- **Dokunulmayanlar:** başka nedenle elle indirim almış kalem (o indirim ne
+  yazımda ne geri almada silinir), ikram, bir adedi ödenmiş kalem.
 - **Kayıt:** var olan kalem indirimi yolu (`order_items.manual_discount`,
   not "Cyclist Beer" / "Cyclist Filter"). İndirim raporu ve kim verdi kaydı
   (yalnız sahip görür) aynen çalışır. Kalemler ve hesap toplamı tek işlemde
   yazılır: `nip_kalem_indirim_toplu` (`20261130_kalem_indirim_toplu.sql`).
+  Sunucu fiyatı asla yükseltmez ve başka notlu indirime dokunmaz.
+- **İstek sürerken** Tahsilat, Vazgeç ve pencereyi kapatma kilitlidir.
+- **Bilinen sınır:** Cyclist'ten sonra tahsilatta ayrıca "İndirim" seçilirse
+  ödeme işlevi o indirimi kalemlere dağıtır ve notu yeni nedenle yazar
+  (raporda Cyclist etiketi kaybolur). Kasiyer Cyclist'i düğmeyle verip
+  tahsilatta ayrı indirim yazmamalı.
+- **Yan düzeltme (20261201_sepet_toplami.sql):** müşteri QR'dan açık hesaba
+  ürün ekleyince hesap toplamı kalem indirimini iki kez düşüyordu. Toplam
+  artık Sipariş ekranıyla aynı kuralla yazılır: Σ fiyat × adet.
 
 ## Personel ek yetkisi (sahip, 2026-11-28)
 - **Rol değişmeden tek bir iş için izin.** `staff.yetkiler` (text[]) tutar;

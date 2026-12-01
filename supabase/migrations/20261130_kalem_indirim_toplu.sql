@@ -13,7 +13,7 @@
 -- flat white da ucuzlamis gorunuyordu.
 --
 -- BU FONKSIYON: kasa ekrani hangi kaleme kac TL indirim yazilacagini hesaplar
--- (uye fiyati: src/lib/cyclist.js, kasadaki happy hour hesabiyla ayni kural)
+-- (Cyclist fiyati bira 150 / filtre 120, sahip 01.12: src/lib/cyclist.js)
 -- ve listeyi TEK ISLEMDE yazar:
 --   - kalem indirimi (order_items.manual_discount / final_price / discount_note)
 --   - hesap toplami (orders.subtotal / total)
@@ -29,6 +29,10 @@
 --     fiyati sonradan degismez (alinan para cirodan dusmesin).
 --   - indirim 0 gonderilirse kalemin indirimi KALKAR (geri alma).
 --   - indirim adet basina TL'dir; kalemin indirimsiz fiyatini asamaz.
+--   - BASKA nedenle (baska not) indirim almis kaleme dokunulmaz: garsonun ya
+--     da kasiyerin verdigi indirim silinmez, geri almada da kalkmaz.
+--   - Yazimda kalemin fiyati asla YUKSELMEZ (eski ekrandan gelen istek
+--     sonradan verilmis daha buyuk indirimi ezemez).
 --
 -- Yalniz EKLEME; tekrar calistirilabilir (create or replace).
 -- Geri alma (elle): fonksiyonu kaldirmak yeter; veri degismez.
@@ -89,7 +93,12 @@ begin
        and oi.order_id = p_order_id
        and not coalesce(oi.is_treat, false)
        and coalesce(oi.odenen_adet, 0) = 0
-       and coalesce(oi.quantity, 0) > 0;
+       and coalesce(oi.quantity, 0) > 0
+       and (coalesce(oi.manual_discount, 0) = 0 or oi.discount_note is not distinct from v_not)
+       and (k.indirim = 0
+            or round(oi.final_price + coalesce(oi.manual_discount, 0))
+               - least(k.indirim, round(oi.final_price + coalesce(oi.manual_discount, 0)))
+               < oi.final_price);
     if found then
       v_uygulanan := v_uygulanan + 1;
     else
