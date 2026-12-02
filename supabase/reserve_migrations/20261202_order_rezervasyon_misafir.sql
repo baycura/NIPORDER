@@ -12,13 +12,14 @@
 -- misafirleri okuyorsa hicbir sey yapilmaz; ikisi de yoksa durur.
 -- Eski Order (misafirler gondermeyen) icin sonuc ayni: bos dizi.
 -- En cok 19 ad (kisi en cok 20), her biri en cok 80 karakter.
--- Uygulama: elle (MCP apply_migration), RESERVE projesinde. Tekrar calistirilabilir.
+-- Uygulama: elle (MCP apply_migration), RESERVE projesinde, Order gocunden
+-- (20261202_rezervasyon_giris_misafir.sql) ONCE. Tekrar calistirilabilir.
 do $$
 declare
   v_imza  regprocedure := 'public.nip_order_rezervasyon(text, json)'::regprocedure;
   v_tanim text;
   v_eski  text := $e$v_kisi, '{}', v_not$e$;
-  v_yeni  text := $y$v_kisi, coalesce((select array_agg(left(btrim(regexp_replace(m.x, '\s+', ' ', 'g')), 80) order by m.n)
+  v_yeni  text := $y$v_kisi, coalesce((select array_agg(btrim(left(btrim(regexp_replace(m.x, '\s+', ' ', 'g')), 80)) order by m.n)
                from json_array_elements_text(case when json_typeof(p->'misafirler') = 'array' then p->'misafirler' else '[]'::json end)
                     with ordinality as m(x, n)
               where btrim(coalesce(m.x, '')) <> '' and m.n <= 19), '{}'::text[]), v_not$y$;

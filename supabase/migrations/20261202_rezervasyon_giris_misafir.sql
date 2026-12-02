@@ -23,6 +23,8 @@
 --    reserve_migrations/20261202_order_rezervasyon_misafir.sql) yazilir.
 --    nip_rezervasyon_iste canli tanimi bu dosyadan once 20261113 ile birebir
 --    aynidir (md5 a1f90e49...); degisen yalniz misafir bolumleri.
+--    ON KOSUL: RESERVE yamasi (reserve_migrations/20261202_order_rezervasyon_misafir.sql)
+--    bu dosyadan ONCE uygulanir; yoksa koprude adlar RESERVE'de kaybolur.
 --
 -- KVKK: misafir adlari yeni veri. Ayni gun 20261202_kvkk_rezervasyon.sql.
 -- Yalniz EKLEME; tekrar calistirilabilir. Hicbir nesne kaldirilmaz.
@@ -73,8 +75,12 @@ do $$ begin
       using (public.nip_yonetici_mi()) with check (public.nip_yonetici_mi());
   end if;
 end $$;
-grant select on public.etkinlik_giris to anon, authenticated;
-grant insert, update on public.etkinlik_giris to authenticated;
+-- Anonim okuyucu yalniz etkinlik ve ucreti gorur; kimin degistirdigi
+-- (updated_by) ve ne zaman degil. (Supabase yeni tabloya varsayilan olarak
+-- butun yetkileri verir; once geri alinir.)
+revoke all on public.etkinlik_giris from anon;
+grant select (event_id, ucret) on public.etkinlik_giris to anon;
+grant select, insert, update on public.etkinlik_giris to authenticated;
 
 -- ----------------------------------------------------------------------------
 -- 2) MISAFIR ADLARI: menunun rezervasyon istegi
@@ -121,12 +127,15 @@ begin
   -- HER kisinin adi ve soyadi zorunludur: tam (kisi − 1) ad, her biri en az
   -- iki sozcuk. Virgul bosluga cevrilir (panelde adlar virgulle ayrilir).
   if json_typeof(p->'misafirler') = 'array' then
-    select coalesce(array_agg(left(btrim(regexp_replace(replace(m.x, ',', ' '), '\s+', ' ', 'g')), 80) order by m.n), '{}'::text[])
+    select coalesce(array_agg(btrim(left(btrim(regexp_replace(replace(m.x, ',', ' '), '\s+', ' ', 'g')), 80)) order by m.n), '{}'::text[])
       into v_misafir
       from json_array_elements_text(p->'misafirler') with ordinality as m(x, n)
      where btrim(coalesce(m.x, '')) <> '';
   end if;
-  if cardinality(v_misafir) <> v_kisi - 1 then
+  -- GECIS ISTISNASI: 'misafirler' anahtarini HIC gondermeyen istemci (yayindan
+  -- once acilmis eski menu sekmesi) eskisi gibi kabul edilir; yeni menu
+  -- anahtari her zaman gonderir (1 kisi: bos dizi). Anahtar varsa kural tamdir.
+  if p->'misafirler' is not null and cardinality(v_misafir) <> v_kisi - 1 then
     return json_build_object('ok', false, 'hata', 'misafir');
   end if;
   foreach v_m in array v_misafir loop

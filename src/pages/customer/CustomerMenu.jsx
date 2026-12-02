@@ -756,12 +756,14 @@ export default function CustomerMenu() {
   const girisMetni = (ev, kisi = 1) => {
     if (!ev || ev.giris_ucreti === undefined) return null;
     const u = Number(ev.giris_ucreti) || 0;
-    if (u <= 0) return ev.access_type && ev.access_type !== "open"
-      ? L("Üyelere özel · giriş ücretsiz", "Members only · free entry", "Только для участников · вход бесплатный")
-      : L("Giriş ücretsiz", "Free entry", "Вход бесплатный");
     const n = Math.max(1, Number(kisi) || 1);
-    return L("Giriş kişi başı ", "Entry per person ", "Вход с человека ") + para(u)
+    const ucretli = L("Giriş kişi başı ", "Entry per person ", "Вход с человека ") + para(u)
       + (n > 1 ? " · " + L(n + " kişi ", n + " people ", n + " чел. ") + para(u * n) : "");
+    // Uyelere ozel once soylenir (liste ve panel de oyle gosterir).
+    if (ev.access_type && ev.access_type !== "open")
+      return L("Üyelere özel", "Members only", "Только для участников") + " · "
+        + (u > 0 ? ucretli : L("giriş ücretsiz", "free entry", "вход бесплатный"));
+    return u > 0 ? ucretli : L("Giriş ücretsiz", "Free entry", "Вход бесплатный");
   };
   // Etkinligin kurallari (secili dilde; yoksa Turkce)
   const rezKural = (ev) => String((lang === "en" && ev?.rules_en) || (lang === "ru" && ev?.rules_ru) || ev?.rules || "").trim();
@@ -1032,6 +1034,7 @@ export default function CustomerMenu() {
   const etkinlikYazilan = useRef(0);     // ekrana YAZILAN son okumanin sirasi
   const etkinlikTeyit = useRef(null);    // kaynak teyit edilemediyse yeniden sorma sayaci
   const etkinlikTeyitN = useRef(0);
+  const ucretEksik = useRef(false);     // giris ucretleri son okumada alinamadi: bir dahakinde yeniden dene
   const etkinlikOku = async (zorla = false) => {
     let sira = 0;   // yalniz GERCEKTEN okuyan cagri sira alir (asagida)
     const today = new Date(Date.now() + 3 * 3600 * 1000).toISOString().slice(0, 10); // TR gunu
@@ -1052,7 +1055,7 @@ export default function CustomerMenu() {
           etkinlikTeyit.current = setTimeout(() => etkinlikOku(), 10000);
         }
       } else etkinlikTeyitN.current = 0;
-      if (!zorla && etkinlikKaynak.current === yerel) return;
+      if (!zorla && etkinlikKaynak.current === yerel && !ucretEksik.current) return;
       // Sira burada alinir: erken donen bir cagri (yukaridaki satir), o sirada
       // suren zorla yenilemenin sonucunu gecersiz kilmasin.
       sira = ++etkinlikSira.current;
@@ -1078,19 +1081,25 @@ export default function CustomerMenu() {
       // GIRIS UCRETI (20261202): her iki kaynakta da bu veritabanindan okunur
       // (etkinlik kimligi ayni). Okunamazsa ucret bilgisi yazilmaz (undefined);
       // liste yine gosterilir.
+      // Zayif sinyalde liste bu sorgu yuzunden beklemesin: en cok 5 sn.
+      let ucretAlindi = !liste.length;
       if (liste.length) {
         try {
-          const { data: ucretler, error: ucretHata } = await supabase.from("etkinlik_giris")
-            .select("event_id, ucret").in("event_id", liste.map(e => e.id).filter(Boolean));
+          const { data: ucretler, error: ucretHata } = await Promise.race([
+            supabase.from("etkinlik_giris").select("event_id, ucret").in("event_id", liste.map(e => e.id).filter(Boolean)),
+            new Promise((_, red) => setTimeout(() => red(new Error("zaman asimi")), 5000)),
+          ]);
           if (!ucretHata) {
             const m = Object.fromEntries((ucretler || []).map(u => [u.event_id, Number(u.ucret) > 0 ? Number(u.ucret) : null]));
             liste = liste.map(e => ({ ...e, giris_ucreti: m[e.id] ?? null }));
+            ucretAlindi = true;
           }
         } catch (_) { /* ucret bilinmiyor: yazilmaz */ }
       }
       if (sira < etkinlikYazilan.current) return;
       etkinlikYazilan.current = sira;
       etkinlikKaynak.current = yerel;
+      ucretEksik.current = !ucretAlindi;
       setFeedHata(h => (h.events ? { ...h, events: false } : h));
       setFeeds(f => ({ ...f, events: liste }));
     } catch (e) {
@@ -1103,15 +1112,28 @@ export default function CustomerMenu() {
   // /menu?etkinlik=<etkinlik kimligi> Etkinlikler sekmesini acar ve liste
   // gelince o etkinligin rezervasyon formunu acar. Etkinlik listede yoksa
   // (gecmis, kapali, yanlis kimlik) kisa bir uyari cikar; sayfa calisir.
-  const etkinlikBaglanti = useRef(searchParams.get("etkinlik"));
+  // Uye girisi bitmeden acilmaz: girisli uyenin adi ve telefonu forma gelsin.
+  // Girisden donuste adres sayfa yeniden yuklenmeden ?etkinlik= alir; o da izlenir.
+  const etkinlikParam = searchParams.get("etkinlik");
+  const etkinlikBaglanti = useRef(etkinlikParam);
+  const etkinlikSonParam = useRef(etkinlikParam);
+  const [baglantiTik, setBaglantiTik] = useState(0);
+  useEffect(() => {
+    if (!etkinlikParam || etkinlikParam === etkinlikSonParam.current) return;
+    etkinlikSonParam.current = etkinlikParam;
+    etkinlikBaglanti.current = etkinlikParam;
+    setWelcomeDismissed(true);
+    if (ozellik("rezervasyon")) setCustTab("events");
+    setBaglantiTik(n => n + 1);
+  }, [etkinlikParam]);
   useEffect(() => {
     const id = etkinlikBaglanti.current;
-    if (!id || !Array.isArray(feeds.events)) return;
+    if (!id || authLoading || !Array.isArray(feeds.events)) return;
     etkinlikBaglanti.current = null;
     const ev = feeds.events.find(e => String(e.id) === String(id).trim());
     if (ev) rezAc(ev);
     else bildir(rezHataMetni("etkinlik_yok"));
-  }, [feeds.events]);
+  }, [feeds.events, authLoading, baglantiTik]);
   // Sayfa yeniden one gelince (telefon kilidi, sekme degisimi) kaynak yeniden sorulur.
   // Sekmeden cikinca teyit sayaci durur.
   useEffect(() => {

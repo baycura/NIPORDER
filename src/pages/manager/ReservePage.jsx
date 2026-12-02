@@ -989,7 +989,7 @@ function Etkinlikler({ uyar }) {
     if (!name || !form.date || !cap) return uyar("İsim, tarih ve kapasite zorunlu", true);
     const ucret = form.giris === "ucretli" ? Math.round(Number(String(form.giris_ucreti).replace(",", ".")) * 100) / 100 : null;
     if (form.giris === "ucretli" && !(ucret > 0 && ucret <= 100000)) return uyar("Ücretli girişte kişi başı tutarı yaz", true);
-    if (ucretOkunamadi && (form.giris === "ucretli" || form.ucretliydi)) return uyar("Giriş ücretleri okunamadı. Sayfayı yenileyip tekrar dene.", true);
+    // Ucretler okunamadiysa tur kilitlidir ve ucret satirina hic dokunulmaz (asagida).
     setBusy(true);
     if (!(await kaynakAyni())) { setBusy(false); return; }
     const ortak = {
@@ -1010,7 +1010,7 @@ function Etkinlikler({ uyar }) {
     // Ucretsiz etkinlik icin satir acilmaz.
     const eventId = duzenlenen || r.data?.id;
     let ucretHata = null;
-    if (ucret != null || form.ucretliydi) {
+    if (!ucretOkunamadi && (ucret != null || form.ucretliydi)) {
       if (!eventId) ucretHata = "etkinlik kimliği alınamadı";
       else {
         const u = await supabase.from("etkinlik_giris").upsert({ event_id: eventId, ucret }, { onConflict: "event_id" });
@@ -1053,12 +1053,17 @@ function Etkinlikler({ uyar }) {
               ozel yalniz uye girisi olan kurulumda. Seviye ve guven puani
               yalniz rezervasyon sitesinde (kopru) vardi. */}
           <Field label="GİRİŞ">
-            <select value={form.giris} onChange={ev => setForm(f => ({ ...f, giris: ev.target.value }))} style={inputS}>
+            {/* Ucretler okunamadiysa secim kilitli: ucretli etkinlik "Ucretsiz"
+                gorunur, yanlislikla baska ture cevrilip ucret satiri ortada kalirdi. */}
+            <select value={form.giris} disabled={ucretOkunamadi} onChange={ev => setForm(f => ({ ...f, giris: ev.target.value }))} style={{ ...inputS, opacity: ucretOkunamadi ? 0.5 : 1 }}>
               <option value="ucretsiz">Ücretsiz</option>
               {(!yerel || ozellik("uyelik") || form.giris === "uye") && <option value="uye">Üyelere özel</option>}
               <option value="ucretli">Ücretli</option>
             </select>
           </Field>
+          {ucretOkunamadi && (
+          <div role="alert" style={{ fontSize: 11, color: C.warn, lineHeight: 1.5, alignSelf: "center" }}>Giriş ücretleri okunamadı; giriş türü değiştirilemez. Sayfayı yenile.</div>
+          )}
           {form.giris === "ucretli" && (
           <Field label="KİŞİ BAŞI GİRİŞ (₺)"><SayiGirisi kip="para" min={0} value={form.giris_ucreti ?? ""} onChange={v => setForm(f => ({ ...f, giris_ucreti: v }))} style={inputS} /></Field>
           )}
