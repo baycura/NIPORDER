@@ -8,6 +8,7 @@ import { optionMod } from "../../lib/productOptions.js";
 import { PHONE_CODES, toE164 } from "../../lib/phoneCodes.js";
 import { errorText } from "../../lib/errorText.js";
 import { ozellik, MARKA, rezervasyonYerel, PROFIL } from "../../lib/profil.js";
+import { mutfakUstKimligi, mutfakOneAl, mutfakAcikMi, ilkSekme } from "../../lib/mutfakOnce.js";
 import { euroKuru, euroGosterilsin, euroAdimi, euroYaz } from "../../lib/euro.js";
 import { STORE_SLUG } from "../../lib/stores.js";
 import { girisDonusAdresi } from "../../lib/girisDonus.js";
@@ -666,7 +667,7 @@ export default function CustomerMenu() {
   // Cihazda "gordum" kaydi tutmuyoruz: ekranin isi uye olmayana ne
   // kacirdigini anlatmak, uye olunca isi bitiyor.
   // Kapatma yalniz bu acilis icin gecerli — sonraki aciliste yine gelir.
-  const [welcomeDismissed, setWelcomeDismissed] = useState(() => !!searchParams.get("rez"));
+  const [welcomeDismissed, setWelcomeDismissed] = useState(() => !!searchParams.get("rez") || !!searchParams.get("etkinlik"));
   const forceWelcome = searchParams.get("welcome") === "1";   // onizleme icin
   // authLoading bitmeden karar verilmez; yoksa uyenin ekraninda bir an parliyor
   const showWelcome = forceWelcome
@@ -730,8 +731,40 @@ export default function CustomerMenu() {
   // Talep sahibin panelinde "Bekleyen" olarak gorunur; onaylaninca uyeye
   // e-posta gider, misafire personel WhatsApp'tan yazar.
   // Kod musteriye ekranda gosterilir ve "Rezervasyonlarim"da durur.
-  const [rezForm, setRezForm] = useState(null);      // { ev, name, phone, guest_count, note, kural, busy, sonuc, bilgi, hata }
-  const rezAc = (ev) => setRezForm({ ev, name: customer?.name || "", phone: customer?.phone || "", guest_count: rezervasyonYerel ? 2 : 1, note: "", kural: false, busy: false, sonuc: null, bilgi: null, hata: null });
+  // MISAFIR ADLARI (sahip 01.12.2026): "once kisi sayisi secilmeli, sonra
+  // onlarin da isim ve soyisimleri girilmeli." Kisi sayisi artinca her yeni
+  // kisi icin Ad + Soyad satiri acilir; azalinca son satir gider (yazilanlar
+  // korunur). Sunucu da zorunlu tutar ('misafir' hatasi).
+  const [rezForm, setRezForm] = useState(null);      // { ev, name, phone, guest_count, misafirler, note, kural, busy, sonuc, bilgi, hata }
+  const rezAc = (ev) => setRezForm({ ev, name: customer?.name || "", phone: customer?.phone || "", guest_count: 1, misafirler: [], note: "", kural: false, busy: false, sonuc: null, bilgi: null, hata: null });
+  const rezKisiDegis = (d) => setRezForm(f => {
+    if (!f) return f;
+    const kisi = Math.max(1, Math.min(20, (Number(f.guest_count) || 1) + d));
+    const eski = Array.isArray(f.misafirler) ? f.misafirler : [];
+    const misafirler = Array.from({ length: kisi - 1 }, (_, i) => eski[i] || { ad: "", soyad: "" });
+    return { ...f, guest_count: kisi, misafirler, hata: f.hata === "misafir" ? null : f.hata };
+  });
+  const rezMisafirYaz = (i, alan, deger) => setRezForm(f => {
+    if (!f) return f;
+    const misafirler = (f.misafirler || []).map((m, j) => (j === i ? { ...m, [alan]: deger } : m));
+    return { ...f, misafirler };
+  });
+  const misafirEksik = (m) => !String(m?.ad || "").trim() || !String(m?.soyad || "").trim()
+    || (String(m?.ad || "").trim() + " " + String(m?.soyad || "").trim()).length < 3;
+  // GIRIS: etkinlik_giris tablosundan (20261202). undefined = okunamadi (hic
+  // yazilmaz; "ucretsiz" diye yanlis bilgi verilmez), null = ucretsiz.
+  const girisMetni = (ev, kisi = 1) => {
+    if (!ev || ev.giris_ucreti === undefined) return null;
+    const u = Number(ev.giris_ucreti) || 0;
+    const n = Math.max(1, Number(kisi) || 1);
+    const ucretli = L("Giriş kişi başı ", "Entry per person ", "Вход с человека ") + para(u)
+      + (n > 1 ? " · " + L(n + " kişi ", n + " people ", n + " чел. ") + para(u * n) : "");
+    // Uyelere ozel once soylenir (liste ve panel de oyle gosterir).
+    if (ev.access_type && ev.access_type !== "open")
+      return L("Üyelere özel", "Members only", "Только для участников") + " · "
+        + (u > 0 ? ucretli : L("giriş ücretsiz", "free entry", "вход бесплатный"));
+    return u > 0 ? ucretli : L("Giriş ücretsiz", "Free entry", "Вход бесплатный");
+  };
   // Etkinligin kurallari (secili dilde; yoksa Turkce)
   const rezKural = (ev) => String((lang === "en" && ev?.rules_en) || (lang === "ru" && ev?.rules_ru) || ev?.rules || "").trim();
   const rezDolu = (ev) => ev && ev.capacity != null && Number(ev.approved_count || 0) >= Number(ev.capacity);
@@ -747,6 +780,7 @@ export default function CustomerMenu() {
     kural: L("Devam etmek için etkinlik kurallarını onayla.", "Please accept the event rules to continue.", "Чтобы продолжить, примите правила события."),
     zaten: L("Bu numarayla bu etkinlik için zaten bir talep var. Onaylanınca haber vereceğiz.", "There is already a request for this event with this number. We will let you know once it is confirmed.", "На этот номер уже есть заявка на это событие. Сообщим, когда подтвердим."),
     cok_hizli: L("Biraz hızlı gittik — birkaç dakika sonra tekrar dene.", "That was a bit fast — please try again in a few minutes.", "Слишком часто — повторите через несколько минут."),
+    misafir: L("Yanındaki her kişinin adını ve soyadını yaz.", "Enter the first and last name of everyone coming with you.", "Укажите имя и фамилию каждого, кто придёт с вами."),
   })[kod] || L("Talep gönderilemedi. Bağlantını kontrol edip tekrar dene.", "Could not send the request. Check your connection and try again.", "Не удалось отправить заявку. Проверьте связь и попробуйте снова.");
 
   // Rezervasyonlarim: uye kendi taleplerini, misafir telefonundaki kodlarin
@@ -770,13 +804,18 @@ export default function CustomerMenu() {
     const tel = String(rezForm.phone || "").trim();
     if (tel.replace(/\D/g, "").length < 7) { bildir(L("Telefonunu yaz — onayı oradan ileteceğiz", "Enter your phone — we'll confirm there", "Введите телефон — подтвердим по нему")); return; }
     const kisi = Math.max(1, Math.min(20, Number(rezForm.guest_count) || 1));
+    const misafirListe = (rezForm.misafirler || []).slice(0, kisi - 1);
+    if (misafirListe.length !== kisi - 1 || misafirListe.some(misafirEksik)) {
+      setRezForm(f => f ? ({ ...f, hata: "misafir" }) : f); bildir(rezHataMetni("misafir")); return;
+    }
+    const misafirler = misafirListe.map(m => (String(m.ad).trim() + " " + String(m.soyad).trim()).replace(/[\s,]+/g, " ").trim());
     const not = String(rezForm.note || "").trim().slice(0, 300) || null;
     if (rezKural(rezForm.ev) && !rezForm.kural) { setRezForm(f => f ? ({ ...f, hata: "kural" }) : f); bildir(rezHataMetni("kural")); return; }
     setRezForm(f => f ? ({ ...f, busy: true, hata: null }) : f);
     let sonuc = null, hataKodu = "baglanti";
     try {
       const { data, error } = await supabase.rpc("nip_rezervasyon_iste", {
-        p: { event_id: rezForm.ev.id, ad, telefon: tel, kisi, not, kural: !!rezForm.kural, dil: lang, cihaz: getVoterKey() },
+        p: { event_id: rezForm.ev.id, ad, telefon: tel, kisi, misafirler, not, kural: !!rezForm.kural, dil: lang, cihaz: getVoterKey() },
       });
       if (!error && data?.ok && data.kod) sonuc = data;
       else if (!error && data?.hata) hataKodu = data.hata;
@@ -963,7 +1002,7 @@ export default function CustomerMenu() {
   };
 
   // Alt sekmeler + siparis beklerken gezinme
-  const [custTab, setCustTab] = useState(() => (searchParams.get("rez") && ozellik("rezervasyon")) ? "events" : "menu");
+  const [custTab, setCustTab] = useState(() => ((searchParams.get("rez") || searchParams.get("etkinlik")) && ozellik("rezervasyon")) ? "events" : "menu");
   const [browsing, setBrowsing] = useState(false);
   const [feeds, setFeeds] = useState({});         // shopify-feed: events/rides
   // Rezervasyonlarim: Etkinlik sekmesine girince ve uye degisince okunur;
@@ -995,6 +1034,7 @@ export default function CustomerMenu() {
   const etkinlikYazilan = useRef(0);     // ekrana YAZILAN son okumanin sirasi
   const etkinlikTeyit = useRef(null);    // kaynak teyit edilemediyse yeniden sorma sayaci
   const etkinlikTeyitN = useRef(0);
+  const ucretEksik = useRef(false);     // giris ucretleri son okumada alinamadi: bir dahakinde yeniden dene
   const etkinlikOku = async (zorla = false) => {
     let sira = 0;   // yalniz GERCEKTEN okuyan cagri sira alir (asagida)
     const today = new Date(Date.now() + 3 * 3600 * 1000).toISOString().slice(0, 10); // TR gunu
@@ -1015,7 +1055,7 @@ export default function CustomerMenu() {
           etkinlikTeyit.current = setTimeout(() => etkinlikOku(), 10000);
         }
       } else etkinlikTeyitN.current = 0;
-      if (!zorla && etkinlikKaynak.current === yerel) return;
+      if (!zorla && etkinlikKaynak.current === yerel && !ucretEksik.current) return;
       // Sira burada alinir: erken donen bir cagri (yukaridaki satir), o sirada
       // suren zorla yenilemenin sonucunu gecersiz kilmasin.
       sira = ++etkinlikSira.current;
@@ -1038,9 +1078,28 @@ export default function CustomerMenu() {
       // Ust uste binen okumalar: daha YENI bir okuma ekrana yazildiysa eskisi
       // atilir. Yeni okuma basarisiz olduysa eski (basarili) sonuc yazilir;
       // eskiden "son baslayan" olcu aliniyor, gelen liste atilip hata gosteriliyordu.
+      // GIRIS UCRETI (20261202): her iki kaynakta da bu veritabanindan okunur
+      // (etkinlik kimligi ayni). Okunamazsa ucret bilgisi yazilmaz (undefined);
+      // liste yine gosterilir.
+      // Zayif sinyalde liste bu sorgu yuzunden beklemesin: en cok 5 sn.
+      let ucretAlindi = !liste.length;
+      if (liste.length) {
+        try {
+          const { data: ucretler, error: ucretHata } = await Promise.race([
+            supabase.from("etkinlik_giris").select("event_id, ucret").in("event_id", liste.map(e => e.id).filter(Boolean)),
+            new Promise((_, red) => setTimeout(() => red(new Error("zaman asimi")), 5000)),
+          ]);
+          if (!ucretHata) {
+            const m = Object.fromEntries((ucretler || []).map(u => [u.event_id, Number(u.ucret) > 0 ? Number(u.ucret) : null]));
+            liste = liste.map(e => ({ ...e, giris_ucreti: m[e.id] ?? null }));
+            ucretAlindi = true;
+          }
+        } catch (_) { /* ucret bilinmiyor: yazilmaz */ }
+      }
       if (sira < etkinlikYazilan.current) return;
       etkinlikYazilan.current = sira;
       etkinlikKaynak.current = yerel;
+      ucretEksik.current = !ucretAlindi;
       setFeedHata(h => (h.events ? { ...h, events: false } : h));
       setFeeds(f => ({ ...f, events: liste }));
     } catch (e) {
@@ -1049,6 +1108,32 @@ export default function CustomerMenu() {
       if (!sira || sira > etkinlikYazilan.current) feedBozuk("events");
     }
   };
+  // WEB SITESI BAGLANTISI (sahip 01.12: "ben siteyi ona entegre edecegim"):
+  // /menu?etkinlik=<etkinlik kimligi> Etkinlikler sekmesini acar ve liste
+  // gelince o etkinligin rezervasyon formunu acar. Etkinlik listede yoksa
+  // (gecmis, kapali, yanlis kimlik) kisa bir uyari cikar; sayfa calisir.
+  // Uye girisi bitmeden acilmaz: girisli uyenin adi ve telefonu forma gelsin.
+  // Girisden donuste adres sayfa yeniden yuklenmeden ?etkinlik= alir; o da izlenir.
+  const etkinlikParam = searchParams.get("etkinlik");
+  const etkinlikBaglanti = useRef(etkinlikParam);
+  const etkinlikSonParam = useRef(etkinlikParam);
+  const [baglantiTik, setBaglantiTik] = useState(0);
+  useEffect(() => {
+    if (!etkinlikParam || etkinlikParam === etkinlikSonParam.current) return;
+    etkinlikSonParam.current = etkinlikParam;
+    etkinlikBaglanti.current = etkinlikParam;
+    setWelcomeDismissed(true);
+    if (ozellik("rezervasyon")) setCustTab("events");
+    setBaglantiTik(n => n + 1);
+  }, [etkinlikParam]);
+  useEffect(() => {
+    const id = etkinlikBaglanti.current;
+    if (!id || authLoading || !Array.isArray(feeds.events)) return;
+    etkinlikBaglanti.current = null;
+    const ev = feeds.events.find(e => String(e.id) === String(id).trim());
+    if (ev) rezAc(ev);
+    else bildir(rezHataMetni("etkinlik_yok"));
+  }, [feeds.events, authLoading, baglantiTik]);
   // Sayfa yeniden one gelince (telefon kilidi, sekme degisimi) kaynak yeniden sorulur.
   // Sekmeden cikinca teyit sayaci durur.
   useEffect(() => {
@@ -1292,10 +1377,15 @@ export default function CustomerMenu() {
       // Happy hour fiyatlari: kasa ile ayni hesap (src/lib/happyHour.js)
       setHhProductPrices(happyHourPrices(finalProds, hhRules, new Date()));
       setHhKurallar(hhRules || []);
-      // Ilk sekme: alt kategori degil, ust kategori secilir
+      // Ilk sekme: alt kategori degil, ust kategori secilir. MUTFAK ONCE
+      // (sahip 01.12): mutfakta su an siparis edilebilir urun varsa menu
+      // Mutfak sekmesiyle acilir; mutfak kapaliysa bir sonraki ust sekmeyle.
       if (!selectedCat) {
-        const firstTop = finalCatsAfterSchedule.find(c => !c.parent_id && !c.show_in_shop);
-        if (firstTop) setSelectedCat(firstTop.id);
+        const ustler = finalCatsAfterSchedule.filter(c => !c.parent_id && !c.show_in_shop);
+        const mutfakId = mutfakUstKimligi(finalCatsAfterSchedule.filter(c => !c.show_in_shop));
+        const acik = mutfakAcikMi(mutfakId, finalCatsAfterSchedule, finalProds, hiddenProdIds, new Date());
+        const ilk = ilkSekme(ustler, mutfakId, acik);
+        if (ilk) setSelectedCat(ilk);
       }
     } catch (e) { console.error("Menu load error", e); if (!menuKuruldu) setYukHata(true); }
     setLoading(false);
@@ -1557,9 +1647,11 @@ export default function CustomerMenu() {
   // Ust sekmeler: parent_id bos olanlar. Ust kategorisi bu listede olmayan bir
   // alt kategori de sekme olur — aksi halde hicbir yerde gorunmezdi. (Doner
   // menusunde "Yiyecekler"in ust kategorisi Paris'te; oradan bakinca yetim kalir.)
+  // MUTFAK ONCE (sahip 01.12): mutfak sekmesi en basta (yalniz musteri menusu).
   const visibleCategories = useMemo(() => {
     const ids = new Set(menuCategories.map(c => c.id));
-    return menuCategories.filter(c => !c.parent_id || !ids.has(c.parent_id));
+    const ustler = menuCategories.filter(c => !c.parent_id || !ids.has(c.parent_id));
+    return mutfakOneAl(ustler, mutfakUstKimligi(menuCategories));
   }, [menuCategories]);
 
   // Ust kategori -> alt kategorileri (sort_order'a gore)
@@ -2545,6 +2637,9 @@ export default function CustomerMenu() {
                     <div style={{fontSize:12,color:"#666",marginTop:3}}>
                       {fmtDay(ev.date)}{ev.time ? " · " + ev.time : ""}{ev.genre ? " · " + ev.genre : ""}
                     </div>
+                    {ev.giris_ucreti !== undefined && (!ev.access_type || ev.access_type === "open") && (
+                      <div style={{fontSize:12,color:Number(ev.giris_ucreti) > 0 ? "#000" : "#666",fontWeight:Number(ev.giris_ucreti) > 0 ? 700 : 500,marginTop:2}}>{girisMetni(ev)}</div>
+                    )}
                   </div>
                   {ev.access_type && ev.access_type !== "open" && (
                     <span style={{fontSize:12,padding:"3px 7px",background:"#000",color:"#fff",borderRadius:6,fontWeight:600,letterSpacing:"0.2px",flexShrink:0}}>{L("ÜYE","MEMBERS","КЛУБ")}</span>
@@ -3021,6 +3116,11 @@ export default function CustomerMenu() {
                 {rezForm.ev.note && (
                   <div style={{fontSize:12.5,color:"#444",lineHeight:1.5,background:"#f7f7f7",borderRadius:12,padding:"10px 12px",marginBottom:12,whiteSpace:"pre-line"}}>{rezForm.ev.note}</div>
                 )}
+                {girisMetni(rezForm.ev, rezForm.guest_count) && (
+                  <div data-giris style={{fontSize:13,fontWeight:700,lineHeight:1.5,border:"1px solid #e8e8e8",borderRadius:12,padding:"10px 12px",marginBottom:12,fontVariantNumeric:"tabular-nums"}}>
+                    {girisMetni(rezForm.ev, rezForm.guest_count)}
+                  </div>
+                )}
                 {rezDolu(rezForm.ev) ? (
                   <div role="status" style={{fontSize:14,fontWeight:700,textAlign:"center",padding:"18px 12px",background:"#f5f5f5",borderRadius:12}}>
                     {L("Bu etkinliğin kapasitesi doldu.","This event is full.","На это событие мест больше нет.")}
@@ -3045,10 +3145,27 @@ export default function CustomerMenu() {
                     </div>
                     <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:10}}>
                       <span style={{fontSize:13,fontWeight:700,flex:1}}>{L("Kişi sayısı (sen dahil)","Guests (including you)","Гостей (включая вас)")}</span>
-                      <button onClick={()=>setRezForm(f=>({...f,guest_count:Math.max(1,(Number(f.guest_count)||1)-1)}))} style={{...rezStepS,width:44,height:44}} aria-label={L("Azalt","Decrease","Уменьшить")}>−</button>
+                      <button onClick={()=>rezKisiDegis(-1)} style={{...rezStepS,width:44,height:44}} aria-label={L("Azalt","Decrease","Уменьшить")}>−</button>
                       <span style={{fontSize:16,fontWeight:800,minWidth:24,textAlign:"center"}} aria-live="polite">{rezForm.guest_count}</span>
-                      <button onClick={()=>setRezForm(f=>({...f,guest_count:Math.min(20,(Number(f.guest_count)||1)+1)}))} style={{...rezStepS,width:44,height:44}} aria-label={L("Artır","Increase","Увеличить")}>+</button>
+                      <button onClick={()=>rezKisiDegis(1)} style={{...rezStepS,width:44,height:44}} aria-label={L("Artır","Increase","Увеличить")}>+</button>
                     </div>
+                    {(rezForm.misafirler || []).length > 0 && (
+                      <div data-misafirler style={{marginBottom:6}}>
+                        <div style={{fontSize:12,fontWeight:700,color:"#666666",marginBottom:6}}>{L("Yanındakiler — ad ve soyad","Coming with you — first and last name","С вами — имя и фамилия")}</div>
+                        {rezForm.misafirler.map((m, i) => {
+                          const kirmizi = (v) => rezForm.hata === "misafir" && !String(v || "").trim();
+                          return (
+                            <div key={i} style={{display:"flex",gap:8,alignItems:"center"}}>
+                              <span style={{fontSize:12,fontWeight:800,color:"#666666",minWidth:18,marginBottom:10}} aria-hidden="true">{i + 2}.</span>
+                              <input value={m.ad} onChange={e=>rezMisafirYaz(i,"ad",e.target.value)} placeholder={L("Ad","First name","Имя")} aria-label={L((i + 2) + ". kişi — ad",(i + 2) + ". person — first name",(i + 2) + "-й гость — имя")}
+                                autoComplete="off" maxLength={40} style={{...rezInputS,flex:1,minWidth:0,borderColor:kirmizi(m.ad)?"#C0392B":"#eee"}}/>
+                              <input value={m.soyad} onChange={e=>rezMisafirYaz(i,"soyad",e.target.value)} placeholder={L("Soyad","Last name","Фамилия")} aria-label={L((i + 2) + ". kişi — soyad",(i + 2) + ". person — last name",(i + 2) + "-й гость — фамилия")}
+                                autoComplete="off" maxLength={40} style={{...rezInputS,flex:1,minWidth:0,borderColor:kirmizi(m.soyad)?"#C0392B":"#eee"}}/>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                     <input value={rezForm.note} onChange={e=>setRezForm(f=>({...f,note:e.target.value}))} placeholder={L("Not (isteğe bağlı)","Note (optional)","Примечание (необязательно)")} maxLength={300} style={rezInputS}/>
                     {rezKural(rezForm.ev) && (
                       <div style={{border:"1px solid " + (rezForm.hata === "kural" ? "#C0392B" : "#e8e8e8"),borderRadius:12,padding:"12px 12px 4px",marginBottom:12}}>
@@ -3064,7 +3181,7 @@ export default function CustomerMenu() {
                       {rezForm.busy ? L("Gönderiliyor…","Sending…","Отправляем…") : L("Rezervasyon iste","Request a reservation","Отправить заявку")}
                     </button>
                     <div style={{fontSize:11.5,color:"#666666",lineHeight:1.5,marginTop:10,textAlign:"center"}}>
-                      {L("Talebin onaya düşer; onaylanınca haber veririz. Adın ve telefonun yalnız bu rezervasyon için kullanılır.","Your request goes for approval; we will let you know once it is confirmed. Your name and phone are used only for this reservation.","Заявка уходит на подтверждение; сообщим, когда подтвердим. Имя и телефон используются только для этой брони.")}
+                      {L("Talebin onaya düşer; onaylanınca haber veririz. Adın, telefonun ve yanındakilerin adları yalnız bu rezervasyon için kullanılır.","Your request goes for approval; we will let you know once it is confirmed. Your name, phone and your guests' names are used only for this reservation.","Заявка уходит на подтверждение; сообщим, когда подтвердим. Ваше имя, телефон и имена гостей используются только для этой брони.")}
                     </div>
                     {kvkkDoc && (
                       <button type="button" onClick={() => setKvkkMetinOpen(true)} style={{display:"block",margin:"0 auto",minHeight:44,padding:"0 12px",background:"none",border:"none",color:"#000",fontSize:12,fontWeight:700,textDecoration:"underline",cursor:"pointer",fontFamily:"inherit"}}>{t.kvkk_read}</button>

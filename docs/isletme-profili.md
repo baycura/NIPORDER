@@ -259,6 +259,40 @@
   işaretli rezervasyona giriş hiçbir istemciden yazılamaz
   (`nip_rez_gelmedi_koru` tetiği). Göç: `20261112_gelmedi_fonksiyon.sql`.
 
+## Müşteri menüsü önce mutfak (sahip, 2026-12-01)
+- "Menüyü açtıklarında insanlar önce mutfak çıksın." Müşteri menüsünde Mutfak
+  sekmesi en başta ve menü onunla açılır. Personelin sipariş ekranındaki sıra
+  değişmez (veritabanındaki sıra aynı).
+- Mutfak sekmesi adla değil yapıyla bulunur: Döner mutfağının Paris menüsüne
+  açılan kategorileri (`show_in_paris_menu`) hangi üst kategorinin altındaysa o
+  (`src/lib/mutfakOnce.js`). Mutfakta o an sipariş edilebilir hiçbir ürün yoksa
+  menü bir sonraki sekmeyle açılır (bugün ev yapımı tatlılar saat sınırsız
+  olduğu için mutfak hep açıktır).
+
+## Rezervasyon formu: giriş türü ve misafir adları (sahip, 2026-12-01)
+- **İstek:** web sitesindeki pencere "Walk-in · ₺150 / guest" yazıyordu; girişler
+  ücretsiz. Kimle geleceğini sormadan önce kişi sayısı, sonra her kişinin adı ve
+  soyadı alınmalı. Sahip: "Sen Order içindeki versiyonu tarif ettiğim şekilde
+  düzenle, ben siteyi ona entegre edeceğim." Site teması DEĞİŞTİRİLMEDİ.
+- **Panel (Rezervasyon → Etkinlikler):** "GİRİŞ" seçimi: **Ücretsiz**,
+  **Üyelere özel**, **Ücretli** + kişi başı ₺. Kartta "GİRİŞ ₺X" rozeti.
+  Ücret Order'daki `etkinlik_giris` tablosunda (etkinlik kimliğiyle; etkinlik
+  eski veritabanında da olsa Order'da da olsa aynı çalışır). Yazan yalnız
+  yönetici. Seviyeye göre (eski site) etkinliğin erişimi düzenlemede korunur.
+- **Menü:** etkinlik satırında "Giriş ücretsiz" ya da "Giriş kişi başı ₺X";
+  formda kişi sayısıyla toplam ("3 kişi ₺1.500"). Ücret okunamazsa hiçbir şey
+  yazılmaz (yanlış "ücretsiz" demez). Ödeme menüden alınmaz.
+- **Misafir adları:** "Kişi sayısı (sen dahil)" artınca her yeni kişi için
+  **Ad** ve **Soyad** kutusu açılır. Boş ya da eksikse talep gitmez. Sunucu da
+  zorunlu tutar (`nip_rezervasyon_iste`, hata `misafir`): tam (kişi − 1) ad,
+  her biri en az iki sözcük. Panelde "A B, C D" olarak görünür (eski
+  veritabanında dizi). Göç: `20261202_rezervasyon_giris_misafir.sql`, eski
+  veritabanı: `reserve_migrations/20261202_order_rezervasyon_misafir.sql`.
+- **Site bağlantısı:** `https://order.notinparis.me/menu?etkinlik=<etkinlik kimliği>` (club adresi açılınca orada da aynı)
+  Etkinlikler sekmesini ve o etkinliğin formunu doğrudan açar (karşılama
+  ekranı atlanır). Etkinlik kapalıysa kısa uyarı çıkar, liste görünür.
+  Etkinlik kimliği sitenin bugün okuduğu `events.id` ile aynıdır.
+
 ## Tek uygulama ve adres (sahip kararları, 2026-11-12)
 Sahip: "İki ayrı uygulama yerine rezervasyon uygulamasını direkt Order içinde
 yeniden yapılandırsak. Order adresini de daha kapsayıcı club.notinparis.me
@@ -398,8 +432,8 @@ olarak değiştirelim."
   değildir; anahtar açıkken köprü işareti 5 dakikada yeniden açar. Menüden
   açılmış yerel talepler eski panelde görünmez. İkinci bir geçişte yerel
   talepler, üye sayaçları ve sayaç işaretleri korunur.
-  Geçişten ÖNCE aynı gün: yeni KVKK sürümü (rezervasyon ve katılım geçmişi;
-  tr / en / ru) yayınlanır.
+  KVKK sürümü (rezervasyon ve katılım geçmişi; tr / en / ru) 02.12.2026'da
+  yayınlandı (`20261202_kvkk_rezervasyon.sql`); geçiş günü tekrar edilmez.
 - **Göç dosyaları yerel PostgreSQL'de denenir** (container'da sunucu var):
   canlıdaki bağımlı nesnelerin taklidi + önceki göçler + yeni dosya iki kez
   uygulanır, senaryolar orada koşar; sonra ana dala girer ve Göçüş işi
