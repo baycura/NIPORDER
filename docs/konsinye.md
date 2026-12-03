@@ -34,12 +34,13 @@ kendini dışarıda bırakabilir.
 | Jüjü                     | kategori          | %50       |
 | Murphy                   | kategori          | %50       |
 | PofPof                   | marka + kategori  | %50       |
+| Storytellers             | kategori          | %40       |
 | Mashqhead                | marka             | %50       |
 | Yağmur Koktur Art        | marka             | %40       |
 | Freelance Seyyah Seramik | marka             | %40       |
 
 Konsinye olmayan raf markaları: Not in Paris (kendi markamız), Pas Normal
-Studio, Lot Roastery, Storytellers, KEB Atölye, Ceren Studio, Deep Drip.
+Studio, Lot Roastery, KEB Atölye, Ceren Studio, Deep Drip.
 
 Sahip (3.12.2026): "Turkish breakfast drawing Yağmur Korkut Art" ve
 "Pof pof satışların yarısını alıyor … O da konsinye".
@@ -54,9 +55,12 @@ Sahip (3.12.2026): "Turkish breakfast drawing Yağmur Korkut Art" ve
   ₺700 (yeni kayıt). Diğer tedarikçilerin tutarı değişmedi.
 - PofPof Eylül 2026: 2 satış, tedarikçi payı ₺1.400. Sahip: ödendi.
   Hesap kesimi Ekim'de başladığı için uygulamada Eylül kaydı yok.
-- Storytellers konsinye (sahip 3.12). Pay henüz yazılmadı; uygulamada
-  işaretlenmedi. Pay gelince kategori işaretlenir, Ekim ve Kasım yeniden
-  kesilir.
+- Storytellers konsinye, bizim pay %40 (sahip 3.12: "Storytellers %40 bizim").
+  Kategori işaretlendi; Ekim ve Kasım yeniden kesildi. Ekim'de satış yok,
+  Kasım ₺1.200 (yeni kayıt).
+- Mashqhead Kasım: 6.11 fişinde 5 fazla şapka girilmişti (sayım: 19 geldi,
+  14 rafta). Hesap elle düzeltildi ve kilitlendi (5 adet, ₺9.500); fiş ve
+  kart ödemesi 26.000 → 8.500 (`20261203_mashqhead_fis_duzeltme.sql`).
 - Değişiklik veri düzeyinde yapıldı (göç dosyası yok). Önceki hâl
   `nip_urun_yedek` tablosunda, etiket "2026-12-03 konsinye duzeltme oncesi".
 
