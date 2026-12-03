@@ -407,6 +407,10 @@ olarak değiştirelim."
     takılmaz.
   - Sitedeki seviye ve güven puanı geçişten sonra GÜNCELLENMEZ (sahip kararı
     12.11: tek puan sistemi Order'ın harcama puanı).
+- ✅ **GEÇİŞ YAPILDI: 03.12.2026 11:49 (İstanbul), sahip onayıyla.** Sonuç:
+  12 etkinlik (8 yaklaşan) ve 20 rezervasyon kopyalandı, sorunlu kayıt 0;
+  2 üyenin katılım sayacı yazıldı; eski veritabanı "taşındı" işaretinde;
+  köprü turları başarılı. Menü ve panel artık Order'ı kullanır.
 - **Geçiş (Aşama 3) tek çağrıdır, yalnız SQL oturumu:**
   `select nip_rez_gecis_yap(true);` Sırası: eski veritabanında geçiş işareti
   açılır (oradaki paneller donar) → son veri kopyası (kişisel veri dahil) →

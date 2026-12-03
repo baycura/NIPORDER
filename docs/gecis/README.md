@@ -10,7 +10,7 @@ Bu klasördeki dosyalar **kendiliğinden uygulanmaz**. Göçüş yalnız
 Geçiş sırası (`docs/isletme-profili.md` içindeki "Geçiş (Aşama 3)" maddesi):
 
 1. ~~KVKK sürümü yayınlanır~~ — 02.12.2026'da yapıldı.
-2. Order veritabanında, SQL oturumunda: `select public.nip_rez_gecis_yap(true);`
+2. ~~Order veritabanında, SQL oturumunda: `select public.nip_rez_gecis_yap(true);`~~ — 03.12.2026 11:49'da yapıldı.
 3. Kontrol: panel (Rezervasyon), menü (rezervasyon talebi), web sitesi
    (parti listesi, üyenin "rezervasyonlarım" ekranı).
 4. Geri dönüş gerekirse: `select public.nip_rez_gecis_yap(false);`
