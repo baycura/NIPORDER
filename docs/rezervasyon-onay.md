@@ -39,6 +39,8 @@ depo `baycura/NOTINPARIS`) ve **Order** (bu depo). Order paneli RESERVE'e
    yanıt gelmezse kayıt `cevap-yok` olur; panel "gönderilemedi" der.
    Onaydan sonra panel 4 ve 12 saniyede sonucu okur; e-posta gitmediyse
    uyarır ve "Onaylı" süzgecine geçer (WhatsApp düğmesi orada).
+   03.12.2026: e-postada QR kod var; siteden yazan misafir de e-posta alır
+   (aşağıda "Siteden rezervasyon: bilet e-postası ve QR").
 2. **WhatsApp (tek dokunuş).** Onaylı kartta "WhatsApp'tan haber ver": hazır
    mesajla açılır (etkinlik, tarih, isim, kişi, kod). E-postası olmayan misafir
    için tek yol budur; kart bunu söyler.
@@ -109,6 +111,115 @@ Formun altında aydınlatma metnine bağlantı vardır.
 Dosyalar: `supabase/migrations/20261111_uygulama_ici_rezervasyon.sql` (Order),
 `supabase/reserve_migrations/20261111_order_rezervasyon.sql` (rezervasyon
 sistemi), `src/pages/customer/CustomerMenu.jsx`, `supabase/functions/rez-bildirim`.
+
+## Siteden rezervasyon: bilet e-postası ve QR (03.12.2026)
+
+Sahip: "Sitedeki RSVP formu e-posta adresi sorsun; rezervasyonun QR bileti
+bonjour@notinparis.me adresinden otomatik gitsin."
+
+Karar: bilet e-postası personel rezervasyonu **onaylayınca** gider (yukarıdaki
+`rez-bildirim` akışı). Değişen: e-postada gerçek QR kod var, adres ve dil
+rezervasyonun kendisinden gelir, gönderen `bonjour@notinparis.me`.
+
+**Site formu** (tema, `docs/site/`). Form telefonu (profilde yoksa; onaylı 91
+üyenin 41'inde telefon boş) ve biletin gideceği e-posta adresini sorar; kayıtla
+birlikte `email` ve `lang` (`tr` / `en` / `ru`) yazar.
+
+**RESERVE** (`20261203_site_rez_eposta.sql`)
+
+- `reservations.email`, `reservations.lang`: rezervasyonun kendi adresi ve
+  dili. İkisi de boş olabilir (eski kayıtlar, eski site sürümü).
+- `nip_rez_koru` tarayıcıdan gelen kayıtta adresi kırpar, küçük harfe çevirir;
+  254 karakterden uzun ya da adres biçimine uymayan değeri boş yazar. Hata
+  vermez: rezervasyon kötü bir e-posta yüzünden düşmez. Dil `tr` / `en` / `ru`
+  değilse boş yazılır (`en-US` gibi yazımın ilk parçası alınır). Üye bu iki
+  alanı sonradan değiştiremez; yönetici değiştirebilir.
+- Kim okur: üye yalnız kendi satırlarını, yönetici hepsini. Misafir hiçbir
+  satırı okuyamaz (yazdığı adresi de). RLS değişmedi.
+- Adres **yalnız teslimat adresidir**: hesap bağlamaz, kimlik sayılmaz,
+  doğrulanmaz. Order müşteriyi yalnız profil kimliğiyle bağlar
+  (`customers.reserve_profile_id`); köprünün `uyeler` bölümü doğrulanmış
+  profil adresini vermeye devam eder. Başkasının adresini yazan olursa posta
+  ancak personel onaylarsa gider.
+- Köprü: `nip_gecis_verisi` → `rezervasyonlar[].email` = rezervasyonun adresi,
+  yoksa profil adresi; `lang` = rezervasyonun dili, yoksa profil dili, yoksa
+  `tr`. Order'da göç yok: `nip-rez-site-esitle` (5 dakikada bir) bu iki alanı
+  zaten Order'daki `reservations.email / lang` alanlarına kopyalıyor;
+  `nip_rez_onayla` oradan kuyruğa yazar.
+- `profiles.language` sitede hiç yazılmadı (hepsi `tr`). Form `lang`
+  göndermezse İngilizce sitede yazan misafire Türkçe e-posta gider.
+- Sıra: göç, formu değiştiren site sürümünden **önce** uygulanır (sütun yokken
+  `email` ile gelen kayıt reddedilir).
+
+**E-postadaki QR** (`rez-bildirim`)
+
+- QR yalnız rezervasyon kodunu taşır (`qr_id`, örnek `NIP-P854XJVK`); ad,
+  telefon, e-posta ya da bağlantı yok. Kapıda personel okutur ya da paneldeki
+  "Kapıda: rezervasyon kodu" kutusuna yazar; ikisi aynı metindir.
+- İki yoldan gider: e-postanın içinde görsel (`<img>`, 220 px, alt metni kod)
+  ve ekte `<KOD>.png`. Posta programı görselleri kapatırsa kod ve ek kalır.
+- Görselin adresi fonksiyonun kendisidir:
+  `GET https://<order-proje>.supabase.co/functions/v1/rez-bildirim?qr=KOD`
+  → `image/png`, bir yıl önbellek (`immutable`). Bu yol veritabanına bakmaz,
+  yetki istemez: posta programlarının görsel vekilleri yetki başlığı
+  göndermez (`verify_jwt=false`). Yalnız `A-Z`, `0-9`, tire, 4-40 karakter
+  çizilir; başka her şey 400. Kodun var olup olmadığını söylemez; geçerlilik
+  kapıda, veritabanında denetlenir. Öteki istekler eskisi gibi: `POST` +
+  `x-nip-cron`, gerisi 405.
+- PNG fonksiyonda üretilir (`qr.ts`: `qrcode-generator`, hata düzeltme M,
+  1 bit, çevrede 4 modül boşluk; 12 karakterlik kod 580 px, yaklaşık 0,6 KB).
+- QR üretilemezse e-posta yine gider: görselsiz, eksiz, "Kapıda bu kodu
+  göster" cümlesiyle.
+- Metin (tr / en / ru): "Kapıda bu QR kodunu göster. Görünmüyorsa ekteki
+  görseli aç ya da kodu söyle." Misafir de e-posta aldığı için "siteye giriş
+  yap" cümlesi "Hesabın varsa..." diye başlar. Düğmeler aynı (site talebi:
+  "Biletini aç" → rezervasyon sitesi; menü talebi: "Rezervasyonunu aç").
+
+**Gönderen: bonjour@notinparis.me**
+
+- `rez-bildirim` gönderen olarak `bonjour@notinparis.me` ister, yanıt adresi
+  de odur. Başka adres: `REZ_MAIL_FROM` (`adres` ya da `Ad <adres>`).
+- Brevo hesabında bu adres doğrulanmış gönderici değilse eski sıra geçerlidir:
+  `MAIL_FROM`, o da yoksa hesaptaki doğrulanmış ilk gönderici. Posta yine gider.
+- Konsinye raporları etkilenmez (`konsinye-mail` tercih bildirmez; `mail.ts`
+  iki klasörde aynıdır).
+- Durum (03.12.2026): `BREVO_API_KEY` girilmedi; bugüne kadar hiç e-posta
+  gitmedi. Anahtar yokken kayıtlar `anahtar-yok` ile bekler, deneme sayılmaz.
+
+Sahibin bir kez yapacağı:
+
+1. brevo.com'da hesap aç.
+2. Brevo → Senders, Domains & Dedicated IPs → Senders → "Add a sender":
+   `bonjour@notinparis.me`. O kutuya gelen doğrulama e-postasını onayla.
+3. Aynı sayfa → Domains → "Add a domain": `notinparis.me`. Brevo'nun
+   gösterdiği DKIM ve DMARC kayıtlarını alan adının DNS yönetimine ekle,
+   "Authenticate" ile doğrulat. Alan adı doğrulanmazsa posta spam'e düşebilir
+   ya da Brevo gönderen adresini değiştirebilir.
+4. Brevo → SMTP & API → API Keys → yeni anahtar üret.
+5. Supabase (Order) → Edge Functions → Secrets → `BREVO_API_KEY` = o anahtar.
+   İsteğe bağlı: `REZ_MAIL_FROM`.
+
+Anahtar girilince bekleyen bildirimler kendiliğinden gider (saatte bir yeniden
+denenir, etkinlik günü geçene kadar).
+
+**KVKK:** yeni veri türü ya da amaç yok. E-posta (kimlik ve iletişim),
+"rezervasyon durumunun e-posta ile bildirilmesi" amacı (uygulamadan ya da
+siteden) ve e-posta altyapısı sağlayıcısı 2026-12-02 sürümünde yazılı; sürüm
+değişmedi. QR'da yalnız rezervasyon kodu vardır.
+
+**Deneme** (yerelde; canlıya dokunulmadı): QR `jsqr` ile aynı koda çözülüyor
+(12 ve 40 karakter; e-postanın 420 px ekran görüntüsünden de), PNG imzası ve
+CRC doğru; e-posta üç dilde, ad / etkinlikteki HTML zararsız yazılıyor; gönderen
+seçimi (tercih var / yok / `MAIL_FROM` / anahtar yok); `GET ?qr=`, 400, 405,
+401; fonksiyon gerçek Deno 2.9'da çalıştı. Göç, canlı tanımların kopyası
+üzerinde yerel Postgres'te iki kez çalıştırıldı.
+
+**Dağıtım (bekliyor):** RESERVE göçü; `rez-bildirim` yeniden dağıtımı
+(`qr.ts` ile, `verify_jwt=false`); sonra site formu.
+
+Dosyalar: `supabase/reserve_migrations/20261203_site_rez_eposta.sql`,
+`supabase/functions/rez-bildirim/{index,qr,mail}.ts`,
+`supabase/functions/konsinye-mail/mail.ts`.
 
 ## Koruma (inceleme bulgusu, kapatıldı)
 
