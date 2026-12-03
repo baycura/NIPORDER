@@ -25,6 +25,36 @@ Marka ya da kategori konsinye diyorsa ürün konsinyedir. Pay önce üründen,
 sonra markadan, sonra kategoriden okunur. Ürün `konsinye = false` ile
 kendini dışarıda bırakabilir.
 
+## Konsinye tedarikçiler (3.12.2026)
+
+| Tedarikçi                | Tanım yeri        | Bizim pay |
+|--------------------------|-------------------|-----------|
+| IZIPIZI                  | kategori          | %40       |
+| Azqua Ceramics           | kategori          | %40       |
+| Jüjü                     | kategori          | %50       |
+| Murphy                   | kategori          | %50       |
+| PofPof                   | marka + kategori  | %50       |
+| Mashqhead                | marka             | %50       |
+| Yağmur Koktur Art        | marka             | %40       |
+| Freelance Seyyah Seramik | marka             | %40       |
+
+Konsinye olmayan raf markaları: Not in Paris (kendi markamız), Pas Normal
+Studio, Lot Roastery, Storytellers, KEB Atölye, Ceren Studio, Deep Drip.
+
+Sahip (3.12.2026): "Turkish breakfast drawing Yağmur Korkut Art" ve
+"Pof pof satışların yarısını alıyor … O da konsinye".
+
+- Turkish Breakfast Drawing, Yağmur Koktur Art markasına bağlandı (%40).
+- PofPof markası ve PofPof kategorisi konsinye, bizim pay %50. İki
+  "Tütün kesesi" kaydı da PofPof hesabına girer.
+- Ekim ve Kasım hesapları yeniden kesildi. Yağmur Koktur Art: Ekim
+  ₺11.490 → ₺11.940, Kasım ₺1.080 → ₺1.530. PofPof: Ekim ₺2.100, Kasım
+  ₺700 (yeni kayıt). Diğer tedarikçilerin tutarı değişmedi.
+- PofPof Eylül 2026: 2 satış, tedarikçi payı ₺1.400. Hesap kesimi Ekim'de
+  başladığı için Eylül kaydı yok.
+- Değişiklik veri düzeyinde yapıldı (göç dosyası yok). Önceki hâl
+  `nip_urun_yedek` tablosunda, etiket "2026-12-03 konsinye duzeltme oncesi".
+
 ## Raporlar
 
 - **Ürün Kârlılığı**: kaynak `pay` ("konsinye payı"). Maliyet satışın
