@@ -1,0 +1,262 @@
+<!-- RSVP drawer — in-theme reservation (no leaving the site).
+     Opened by nip-theme.js when a signed-in member clicks an event row.
+     Guests are routed to the auth/apply modal instead.
+
+     CONNECTED TO THE ORDER APP (2026-12). The script at the bottom of this
+     file runs the form; nip-theme.js still opens and closes the drawer.
+       - Entry: free / members only / paid per person, read from Order
+         (table etkinlik_giris, by event id). Nothing is claimed if it can't
+         be read.
+       - Party size first, then the first and last name of everyone coming
+         along (same rule as the Order menu).
+       - The member's request is written where the site always wrote it;
+         the Order bridge carries it (name, phone, party size, names, note)
+         to the Order reservation panel within minutes.
+     Keep this file whole when copying themes: style, markup and script work
+     together. -->
+<style>
+  .reserve-field[hidden] { display: none; }
+  .reserve-count { display: flex; align-items: center; border: 1px solid var(--ink); width: max-content; }
+  .reserve-count-btn { width: 48px; height: 44px; border: 0; background: var(--paper); color: var(--ink); font-family: var(--mono); font-size: 18px; cursor: pointer; }
+  .reserve-count-btn:hover:not(:disabled) { background: var(--ink); color: var(--paper); }
+  .reserve-count-btn:disabled { color: var(--faint); cursor: not-allowed; }
+  .reserve-count-btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .reserve-count-n { min-width: 48px; text-align: center; font-family: var(--mono); font-size: 16px; font-variant-numeric: tabular-nums; border-left: 1px solid var(--ink); border-right: 1px solid var(--ink); line-height: 44px; }
+  .reserve-guests { display: flex; flex-direction: column; gap: 12px; }
+  .reserve-guest { display: flex; align-items: flex-end; gap: 12px; }
+  .reserve-guest .n { font-family: var(--mono); font-size: 10px; letter-spacing: 0.08em; color: var(--faint); min-width: 18px; padding-bottom: 10px; }
+  .reserve-guest input { flex: 1; min-width: 0; }
+  .reserve-guest input[aria-invalid="true"] { border-bottom-color: #C0392B; }
+</style>
+<div class="auth-scrim" data-nip-reserve-scrim data-open="0" aria-hidden="true"></div>
+<aside class="reserve-drawer" data-nip-reserve data-open="0" aria-hidden="true">
+  <div class="reserve-hd">
+    <div>
+      <span class="t-eyebrow">RSVP</span>
+      <h3 data-nip-reserve-title>Save your spot.</h3>
+    </div>
+    <button class="cart-x" type="button" data-nip-reserve-close aria-label="Close">✕</button>
+  </div>
+
+  <!-- form state -->
+  <div class="reserve-body" data-nip-reserve-formstate>
+    <article class="reserve-event">
+      <span class="t-meta" data-nip-reserve-num></span>
+      <h4 data-nip-reserve-name></h4>
+      <div class="reserve-meta-rows">
+        <div><span class="l">When</span><span class="v" data-nip-reserve-when></span></div>
+        <div><span class="l">Door</span><span class="v">No table seating · standing &amp; floor</span></div>
+        <div><span class="l">Entry</span><span class="v" data-nip-reserve-cost></span></div>
+      </div>
+    </article>
+
+    <div class="reserve-rules" data-nip-reserve-rules hidden></div>
+
+    <form class="reserve-form" data-nip-reserve-form novalidate>
+      <div class="reserve-field">
+        <h6>RSVP as</h6>
+        <div class="reserve-user">
+          <span class="reserve-tier" data-nip-tier>GUEST</span>
+          <span><span data-nip-name-full>Member</span> · <span data-nip-email></span></span>
+        </div>
+      </div>
+      <div class="reserve-field">
+        <h6>How many people? <span class="opt">Including you</span></h6>
+        <div class="reserve-count">
+          <button type="button" class="reserve-count-btn" data-nip-reserve-minus aria-label="Fewer people">−</button>
+          <span class="reserve-count-n" data-nip-reserve-count aria-live="polite">1</span>
+          <button type="button" class="reserve-count-btn" data-nip-reserve-plus aria-label="More people">+</button>
+        </div>
+      </div>
+      <div class="reserve-field" data-nip-reserve-guests hidden>
+        <h6>Who&apos;s coming with you? <span class="opt">First and last name for each</span></h6>
+        <div class="reserve-guests" data-nip-reserve-guestlist></div>
+        <span class="reserve-hint">Names go on the door list and are used only for this reservation.</span>
+      </div>
+      <div class="reserve-field">
+        <h6>Anything we should know? <span class="opt">Optional</span></h6>
+        <textarea name="notes" rows="2" maxlength="300" placeholder="Arrival time, anything else…"></textarea>
+      </div>
+      <div class="reserve-foot">
+        <label class="reserve-ack"><input type="checkbox" data-nip-reserve-ack> I've read the above and I'll respect the room. No-shows count against my tier.</label>
+        <span class="t-meta">No-shows count against your tier</span>
+        <p class="auth-error" data-nip-reserve-error hidden role="alert" style="flex-basis:100%;margin:0;"></p>
+        <button type="submit" class="reserve-btn" data-nip-reserve-submit>Confirm RSVP →</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- confirmation state -->
+  <div class="reserve-body" data-nip-reserve-donestate hidden>
+    <div class="reserve-confirm">
+      <span class="t-meta">Confirmation · <span data-nip-reserve-code></span></span>
+      <h4 data-nip-reserve-donename></h4>
+      <span class="reserve-when" data-nip-reserve-donewhen></span>
+      <div class="reserve-detail">
+        <div><span class="l">Member</span><span class="v" data-nip-reserve-donemember></span></div>
+        <div><span class="l">People</span><span class="v num" data-nip-reserve-donecount></span></div>
+        <div><span class="l">Status</span><span class="v">Pending door approval</span></div>
+      </div>
+      <p>We&apos;ve noted your RSVP. Show this code at the door. Door opens thirty minutes before — no table seating, no assigned spot, just walk in.</p>
+      <button class="reserve-btn" type="button" data-nip-reserve-close>Done →</button>
+    </div>
+  </div>
+</aside>
+
+<script>
+(function () {
+  if (window.__nipRsvpOrder) return;
+  window.__nipRsvpOrder = true;
+  var ORDER_URL = 'https://gbbxxcduuwdmvfayxzeg.supabase.co';
+  var ORDER_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdiYnh4Y2R1dXdkbXZmYXl4emVnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYyNzQ2NDYsImV4cCI6MjA5MTg1MDY0Nn0.znsE_M_K0tp6wr386fMNzQ9mJsqtBmUMsRiy-ITig-s';
+  var MAX = 20;
+  var q = function (s) { return document.querySelector(s); };
+  var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  var setText = function (sel, v) { var el = q(sel); if (el) el.textContent = v; };
+  var drawer = q('[data-nip-reserve]');
+  if (!drawer) return;
+  var ev = null;          // { id, name, date, membersOnly, fee }
+  var count = 1;
+  var guests = [];        // [{ first, last }] for people 2..n
+
+  // Entry from Order. undefined = could not read, null = free, number = TL per person.
+  function entryFee(id) {
+    if (!id || !window.fetch) return Promise.resolve(undefined);
+    var ctl = window.AbortController ? new AbortController() : null;
+    var tm = ctl ? setTimeout(function () { ctl.abort(); }, 6000) : null;
+    return fetch(ORDER_URL + '/rest/v1/etkinlik_giris?select=event_id,ucret&event_id=eq.' + encodeURIComponent(id),
+      { headers: { apikey: ORDER_KEY }, signal: ctl ? ctl.signal : undefined })
+      .then(function (r) { if (tm) clearTimeout(tm); return r.ok ? r.json() : undefined; })
+      .then(function (d) { if (d === undefined) return undefined; var u = Array.isArray(d) && d[0] ? Number(d[0].ucret) : 0; return u > 0 ? u : null; })
+      .catch(function () { return undefined; });
+  }
+  var tl = function (n) { return '₺' + Math.round(Number(n) || 0).toLocaleString('en-US'); };
+  function entryText() {
+    if (!ev || ev.fee === undefined) return '—';
+    var paid = ev.fee ? tl(ev.fee) + ' / person' + (count > 1 ? ' · ' + count + ' people ' + tl(ev.fee * count) : '') : '';
+    if (ev.membersOnly) return 'Members only · ' + (paid || 'free entry');
+    return paid || 'Free entry';
+  }
+  function render(showErrors) {
+    setText('[data-nip-reserve-count]', String(count));
+    var minus = q('[data-nip-reserve-minus]'); if (minus) minus.disabled = count <= 1;
+    var plus = q('[data-nip-reserve-plus]'); if (plus) plus.disabled = count >= MAX;
+    setText('[data-nip-reserve-cost]', entryText());
+    var box = q('[data-nip-reserve-guests]'), list = q('[data-nip-reserve-guestlist]');
+    if (!box || !list) return;
+    box.hidden = count <= 1;
+    list.innerHTML = guests.map(function (g, i) {
+      var bad = function (v) { return (showErrors && !String(v || '').trim()) ? ' aria-invalid="true"' : ''; };
+      var n = i + 2;
+      return '<div class="reserve-guest"><span class="n" aria-hidden="true">' + n + '.</span>' +
+        '<input type="text" maxlength="40" autocomplete="off" placeholder="First name" aria-label="Person ' + n + ' — first name" data-rsvp-guest="' + i + '" data-rsvp-part="first" value="' + esc(g.first) + '"' + bad(g.first) + '>' +
+        '<input type="text" maxlength="40" autocomplete="off" placeholder="Last name" aria-label="Person ' + n + ' — last name" data-rsvp-guest="' + i + '" data-rsvp-part="last" value="' + esc(g.last) + '"' + bad(g.last) + '></div>';
+    }).join('');
+  }
+  function setCount(n) {
+    count = Math.max(1, Math.min(MAX, n));
+    var next = [];
+    for (var i = 0; i < count - 1; i++) next.push(guests[i] || { first: '', last: '' });
+    guests = next;
+    render(false);
+  }
+
+  // Which event was clicked (capture: runs before the theme's own handler).
+  document.addEventListener('click', function (e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    var row = t.closest('[data-nip-reserve-open]');
+    if (row) ev = { id: row.getAttribute('data-ev-id'), name: row.getAttribute('data-ev-name') || '', date: row.getAttribute('data-ev-date') || '', membersOnly: row.getAttribute('data-ev-members') === '1', fee: undefined };
+    if (t.closest('[data-nip-reserve-minus]')) setCount(count - 1);
+    if (t.closest('[data-nip-reserve-plus]')) setCount(count + 1);
+  }, true);
+  document.addEventListener('input', function (e) {
+    var t = e.target;
+    if (!t || !t.getAttribute || !t.hasAttribute('data-rsvp-guest')) return;
+    var g = guests[Number(t.getAttribute('data-rsvp-guest'))];
+    if (g) g[t.getAttribute('data-rsvp-part')] = t.value;
+    if (t.getAttribute('aria-invalid') === 'true' && t.value.trim()) t.removeAttribute('aria-invalid');
+  });
+
+  // Drawer opened: party back to 1, entry read from Order.
+  new MutationObserver(function () {
+    if (drawer.getAttribute('data-open') !== '1') return;
+    var mine = ev;
+    guests = [];
+    setCount(1);
+    if (!mine) return;
+    entryFee(mine.id).then(function (fee) { if (ev !== mine) return; mine.fee = fee; setText('[data-nip-reserve-cost]', entryText()); });
+  }).observe(drawer, { attributes: true, attributeFilter: ['data-open'] });
+
+  // The member's request (where the site always wrote it); the Order bridge carries it.
+  function createRsvp(names, notes) {
+    var sb = window.getSB ? window.getSB() : null;
+    if (!sb) return Promise.resolve({ error: { message: 'Could not connect. Try again in a moment.' } });
+    return sb.auth.getSession().then(function (r) {
+      var session = r && r.data && r.data.session;
+      if (!session) return { error: { message: 'Sign in required' } };
+      var evRow = {}, prof = {};
+      return Promise.all([
+        sb.from('events').select('id,name,date,time').eq('id', ev.id).single().then(function (x) { evRow = (x && x.data) || {}; }, function () {}),
+        sb.from('profiles').select('name,display_name,phone').eq('id', session.user.id).single().then(function (x) { prof = (x && x.data) || {}; }, function () {}),
+      ]).then(function () {
+        var abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', kod = '';
+        for (var i = 0; i < 8; i++) kod += abc[Math.floor(Math.random() * abc.length)];
+        return sb.from('reservations').insert({
+          qr_id: 'NIP-' + kod,
+          event_id: ev.id,
+          event_name: evRow.name || ev.name || null,
+          event_date: evRow.date || null,
+          event_time: evRow.time || '',
+          name: prof.display_name || prof.name || (session.user && session.user.email) || 'Member',
+          phone: prof.phone || null,
+          guest_count: count,
+          guest_names: names,
+          note: notes || null,
+          status: 'pending',
+          rules_accepted: true,
+          profile_id: session.user.id,
+        }).select('id,qr_id,status').single();
+      });
+    });
+  }
+
+  // Submit: runs instead of the theme's old handler (capture + stop).
+  document.addEventListener('submit', function (e) {
+    var form = e.target;
+    if (!form || !form.matches || !form.matches('[data-nip-reserve-form]')) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (!ev) return;
+    var err = q('[data-nip-reserve-error]'); if (err) err.hidden = true;
+    var btn = q('[data-nip-reserve-submit]'), lbl = btn ? btn.textContent : '';
+    var list = guests.slice(0, count - 1);
+    var missing = list.some(function (g) { return !String(g.first || '').trim() || !String(g.last || '').trim(); });
+    if (list.length !== count - 1 || missing) {
+      render(true);
+      if (err) { err.textContent = 'Add the first and last name of everyone coming with you.'; err.hidden = false; }
+      var first = q('[data-nip-reserve-guestlist] [aria-invalid="true"]'); if (first) first.focus();
+      return;
+    }
+    var clean = function (v) { return String(v || '').replace(/[\s,]+/g, ' ').trim(); };
+    var names = list.map(function (g) { return (clean(g.first) + ' ' + clean(g.last)).trim(); });
+    var nt = form.querySelector('textarea[name="notes"]');
+    var notes = nt ? String(nt.value || '').trim().slice(0, 300) : '';
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+    var done = function (res) {
+      if (btn) { btn.disabled = false; btn.textContent = lbl; }
+      if (!res || res.error) { if (err) { err.textContent = (res && res.error && res.error.message) || 'Could not save your RSVP.'; err.hidden = false; } return; }
+      var fs = q('[data-nip-reserve-formstate]'); if (fs) fs.hidden = true;
+      var ds = q('[data-nip-reserve-donestate]'); if (ds) ds.hidden = false;
+      setText('[data-nip-reserve-title]', "You're on the list.");
+      setText('[data-nip-reserve-code]', (res.data && res.data.qr_id) || 'NIP');
+      setText('[data-nip-reserve-donename]', ev.name || '');
+      setText('[data-nip-reserve-donewhen]', ev.date || '');
+      var m = q('[data-nip-name-full]');
+      setText('[data-nip-reserve-donemember]', m ? m.textContent : 'Member');
+      setText('[data-nip-reserve-donecount]', String(count));
+    };
+    createRsvp(names, notes).then(done, function () { done({ error: { message: 'Could not save your RSVP. Check your connection and try again.' } }); });
+  }, true);
+})();
+</script>
