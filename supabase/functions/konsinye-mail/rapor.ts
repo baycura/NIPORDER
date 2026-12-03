@@ -126,6 +126,12 @@ export function raporXlsx(h: Hesap, hazirlanma: string): Uint8Array {
     topAdet += adet; topTop += top;
     r++;
   }
+  // Satissiz ay (tedarikciye giden aylik e-posta): tablo bos gorunmesin.
+  if (!satirlar.length) {
+    koy(r, cUrun, { v: "Bu dönemde satış olmadı", s: S.metin });
+    koy(r, cAdet, { v: 0, s: S.orta });
+    r++;
+  }
   const rt = r, xrt = rt + 1, ilk = 6, son = rt; // Excel satirlari: 6..rt
   koy(rt, cUrun, { v: "TOPLAM", s: S.toplamMetin });
   if (barkodlu) koy(rt, cBarkod, { v: "", s: S.toplamMetin });

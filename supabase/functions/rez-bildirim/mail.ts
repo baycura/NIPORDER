@@ -66,7 +66,12 @@ async function brevoGonderici(key: string): Promise<Gonderici | null> {
 export const mailHazirMi = () => !!(Deno.env.get("BREVO_API_KEY") || Deno.env.get("RESEND_API_KEY"));
 
 // Gonderir; donen: saglayici adi. Hata: MailHata.
-export async function mailGonder(alicilar: string[], konu: string, html: string, ekler: Ek[] = []): Promise<string> {
+// secenek.cc: kopya alicilar; secenek.yanit: "Yanitla" adresi (tedarikci e-postasi
+// isletmenin kutusuna donsun diye).
+export type MailSecenek = { cc?: string[]; yanit?: string };
+export async function mailGonder(alicilar: string[], konu: string, html: string, ekler: Ek[] = [], secenek: MailSecenek = {}): Promise<string> {
+  const cc = (secenek.cc || []).filter(eposta);
+  const yanit = secenek.yanit && eposta(secenek.yanit) ? secenek.yanit : null;
   const brevo = Deno.env.get("BREVO_API_KEY");
   const resend = Deno.env.get("RESEND_API_KEY");
   if (!brevo && !resend) {
@@ -82,6 +87,8 @@ export async function mailGonder(alicilar: string[], konu: string, html: string,
       body: JSON.stringify({
         sender: { name: g.ad, email: g.adres },
         to: alicilar.map((email) => ({ email })),
+        ...(cc.length ? { cc: cc.map((email) => ({ email })) } : {}),
+        ...(yanit ? { replyTo: { email: yanit } } : {}),
         subject: konu,
         htmlContent: html,
         ...(ekler.length ? { attachment: ekler.map((e) => ({ name: e.ad, content: b64(e.icerik) })) } : {}),
@@ -97,6 +104,8 @@ export async function mailGonder(alicilar: string[], konu: string, html: string,
     headers: { Authorization: `Bearer ${resend}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       from, to: alicilar, subject: konu, html,
+      ...(cc.length ? { cc } : {}),
+      ...(yanit ? { reply_to: yanit } : {}),
       ...(ekler.length ? { attachments: ekler.map((e) => ({ filename: e.ad, content: b64(e.icerik) })) } : {}),
     }),
   });

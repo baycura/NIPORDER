@@ -13,6 +13,8 @@ export type Satir = { h?: (Hucre | null | undefined)[]; yuk?: number };
 export interface Sayfa { ad: string; genislik: number[]; satirlar: Satir[] }
 
 export const TL = '#,##0" ₺";-#,##0" ₺";"-"';
+// Odenecek hucresi: sifirda da "0 ₺" yazar (satissiz ay raporu bos gorunmesin).
+export const TL0 = '#,##0" ₺";-#,##0" ₺";0" ₺"';
 
 // XML 1.0'da gecersiz kontrol karakterleri atilir (yapistirilan metinde dikey
 // sekme olur; tek karakter dosyayi acilmaz yapar).
@@ -48,7 +50,7 @@ const dolgu = (rgb: string) => `<fill><patternFill patternType="solid"><fgColor 
 
 const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-<numFmts count="2"><numFmt numFmtId="164" formatCode="${esc(TL)}"/><numFmt numFmtId="165" formatCode="0%"/></numFmts>
+<numFmts count="3"><numFmt numFmtId="164" formatCode="${esc(TL)}"/><numFmt numFmtId="165" formatCode="0%"/><numFmt numFmtId="166" formatCode="${esc(TL0)}"/></numFmts>
 <fonts count="10">${[
   font(9), font(9, { b: true }), font(14, { b: true }), font(11, { b: true }), font(8, { c: "666666" }),
   font(9, { b: true, c: "FFFFFF" }), font(9, { c: "0000FF" }), font(12, { b: true }), font(9, { c: "C87A6A" }), font(10, { b: true }),
@@ -69,7 +71,7 @@ const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
   /* 9 toplamTl */ `<xf numFmtId="164" fontId="1" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"/>`,
   /* 10 toplamOrta */ `<xf numFmtId="0" fontId="1" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`,
   /* 11 odenecekEtiket */ `<xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1"/>`,
-  /* 12 odenecekTl */ `<xf numFmtId="164" fontId="7" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"/>`,
+  /* 12 odenecekTl */ `<xf numFmtId="166" fontId="7" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"/>`,
   /* 13 not */ `<xf numFmtId="0" fontId="8" fillId="0" borderId="0" xfId="0" applyFont="1"/>`,
   /* 14 odendiNot */ `<xf numFmtId="0" fontId="9" fillId="0" borderId="0" xfId="0" applyFont="1"/>`,
   /* 15 odendiTl */ `<xf numFmtId="164" fontId="3" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1"/>`,

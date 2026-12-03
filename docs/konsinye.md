@@ -146,6 +146,26 @@ notu ya da "ödemesi yapıldı" satırı. E-posta gövdesinde tedarikçi özeti
 
 Göç: `supabase/migrations/20261101_konsinye_mail.sql`.
 
+### Tedarikçiye kendi raporu (3.12.2026)
+
+Sahip: "İzipiziye sadece ona ait olan sipariş raporunu her ayın 1inde
+otomatik olarak gönder."
+
+- Her ayın 1'inde 09:30'da (`nip-konsinye-tedarikci-mail` cron →
+  `nip_konsinye_tedarikci_mail_gonder` → `konsinye-mail`, `mod: "tedarikci"`)
+  `konsinye_tedarikci_mail` tablosundaki her aktif tedarikçiye **yalnız kendi
+  Excel'i** ayrı e-postayla gider. Başka tedarikçi, iç özet, önceki ay
+  bakiyesi girmez. Konu: "NOT IN PARIS - IZIPIZI Kasım 2026 Satış Raporu".
+- Satış yoksa da gider: "Bu dönemde satış olmadı", ödenecek 0 ₺.
+- Alıcı, kopya (cc) ve "Yanıtla" adresi tabloda; adresler repoda yok.
+  İlk kayıt: IZIPIZI (Popcorner), kopyada işletme kutusu.
+- Aynı dönem bir kez gider (`son.donem`). Elle tekrar: fonksiyona
+  `zorla: true`. Deneme (gönderim yok): `nip_konsinye_tedarikci_mail_gonder(null, true)`.
+- E-posta gidemezse (anahtar yok) dosya sahibin Telegram'ına gider; sahip
+  elle iletir. `BREVO_API_KEY` girilince kendiliğinden e-postayla gider.
+
+Göç: `supabase/migrations/20261203_konsinye_tedarikci_mail.sql`.
+
 ### Hesap düzeni (10.11.2026, `20261110_konsinye_duzen.sql`)
 
 - Süren ay kesilmez ve "Ödendi" işaretlenmez (yarım ay donmasın); sayfa
