@@ -45,13 +45,18 @@ Sahip (3.12.2026): "Turkish breakfast drawing Yağmur Korkut Art" ve
 "Pof pof satışların yarısını alıyor … O da konsinye".
 
 - Turkish Breakfast Drawing, Yağmur Koktur Art markasına bağlandı (%40).
+- Kırmızı Ahtapot da Yağmur Koktur Art'ın (sahip yanıtı 3.12, "1 a").
+  Markasızdı; adı "Kirmizi Ahtapot" idi, Türkçe yazıma düzeltildi.
 - PofPof markası ve PofPof kategorisi konsinye, bizim pay %50. İki
-  "Tütün kesesi" kaydı da PofPof hesabına girer.
+  "Tütün Kesesi" kaydı da PofPof hesabına girer (adları eşitlendi).
 - Ekim ve Kasım hesapları yeniden kesildi. Yağmur Koktur Art: Ekim
-  ₺11.490 → ₺11.940, Kasım ₺1.080 → ₺1.530. PofPof: Ekim ₺2.100, Kasım
+  ₺11.490 → ₺12.390, Kasım ₺1.080 → ₺1.530. PofPof: Ekim ₺2.100, Kasım
   ₺700 (yeni kayıt). Diğer tedarikçilerin tutarı değişmedi.
-- PofPof Eylül 2026: 2 satış, tedarikçi payı ₺1.400. Hesap kesimi Ekim'de
-  başladığı için Eylül kaydı yok.
+- PofPof Eylül 2026: 2 satış, tedarikçi payı ₺1.400. Sahip: ödendi.
+  Hesap kesimi Ekim'de başladığı için uygulamada Eylül kaydı yok.
+- Storytellers konsinye (sahip 3.12). Pay henüz yazılmadı; uygulamada
+  işaretlenmedi. Pay gelince kategori işaretlenir, Ekim ve Kasım yeniden
+  kesilir.
 - Değişiklik veri düzeyinde yapıldı (göç dosyası yok). Önceki hâl
   `nip_urun_yedek` tablosunda, etiket "2026-12-03 konsinye duzeltme oncesi".
 
