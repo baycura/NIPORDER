@@ -293,6 +293,28 @@
   ekranı atlanır). Etkinlik kapalıysa kısa uyarı çıkar, liste görünür.
   Etkinlik kimliği sitenin bugün okuduğu `events.id` ile aynıdır.
 
+## Web sitesi rezervasyonu Order'a bağlı (sahip, 2026-12-03)
+- Sahip: "Kaldırma bişi, şimdi siteyi Order'a bağlayalım." Sitede hiçbir şey
+  kaldırılmadı; üye girişi, hesap sayfası ("My reservations"), parti listesi
+  aynen durur.
+- Değişen yalnız RSVP çekmecesi (`snippets/reserve-drawer.liquid`; kopyası
+  `docs/site/reserve-drawer.liquid`). Stil, yapı ve kod bu tek dosyada; ana
+  tema kodu (`assets/nip-theme.js`) değişmedi, çekmeceyi yine o açar/kapar.
+  - Giriş: Order'dan (`etkinlik_giris`) okunur: "Free entry", "₺X / person"
+    (kişi sayısıyla toplam), "Members only · …". Okunamazsa "—" yazar.
+    Eski sabit "Walk-in · ₺150 / guest" yazısı kalktı.
+  - Önce kişi sayısı (− / +), sonra yanındaki her kişinin adı ve soyadı.
+    Eksikse talep gitmez.
+  - Not artık kaydedilir. Onay ekranında gerçek rezervasyon kodu görünür.
+  - Talep, sitenin her zaman yazdığı yere yazılır; köprü en geç 5 dakikada
+    Order paneline "Bekleyen" olarak taşır (ad, telefon, kişi sayısı, adlar,
+    not). Eski kod misafir adlarını yanlış biçimde gönderdiği için misafirli
+    site talepleri hata veriyordu; bu düzeldi.
+- Tema: `nip-website-26 — Rezervasyon Order'a bağlı (YAYINLA)` (25'in
+  kopyası; 25'teki Beyond Sahara rotası da içinde). Yayındaki tema
+  araçla yazılamıyor (Shopify kuralı); yayına alma Shopify yönetim
+  panelinden: Online Store → Themes → nip-website-26 → Publish.
+
 ## Tek uygulama ve adres (sahip kararları, 2026-11-12)
 Sahip: "İki ayrı uygulama yerine rezervasyon uygulamasını direkt Order içinde
 yeniden yapılandırsak. Order adresini de daha kapsayıcı club.notinparis.me
