@@ -111,6 +111,128 @@ function ozetHtml(hesaplar: Hesap[], etiket: string, toplam: number, bekleyen: n
 </body></html>`;
 }
 
+// ---------------------------------------------------------------------------
+// TEDARIKCIYE KENDI RAPORU (3.12.2026)
+// Sahip: "İzipiziye sadece ona ait olan sipariş raporunu her ayın 1inde otomatik
+// olarak gönder." konsinye_tedarikci_mail tablosunda tedarikci basina alici,
+// kopya (cc) ve "Yanitla" adresi var. Her aktif satir icin YALNIZ o tedarikcinin
+// Excel'i ayri bir e-postayla gider: baska tedarikci, ic ozet ya da onceki ay
+// bakiyesi girmez. Satis yoksa da gider ("Bu dönemde satış olmadı", 0 ₺).
+// Ayni donem bir kez gider (son.donem = donem ve ok ise atlanir; zorla ile tekrar).
+// deneme: hicbir sey gondermez, gidecek e-postayi tarif eder.
+// E-posta gidemezse dosya sahibin Telegram'ina belge olarak gider (elle iletir).
+// ---------------------------------------------------------------------------
+type TedarikciIstek = {
+  storeId: string; donem: string; etiket: string; hazirlanma: string; cron: boolean;
+  tedarikci: string | null; deneme: boolean; zorla: boolean;
+};
+const adresler = (v: unknown): string[] =>
+  [...new Set((Array.isArray(v) ? v : []).map((a) => String(a).trim().toLowerCase()).filter(eposta))];
+
+// Satissiz ayda hesap satiri yok: oran kategori > marka > son hesap sirasiyla bulunur.
+// deno-lint-ignore no-explicit-any
+async function payBul(supa: any, storeId: string, tedarikci: string): Promise<number | null> {
+  const { data: k } = await supa.from("categories").select("konsinye_pay_pct").eq("store_id", storeId).eq("name", tedarikci).eq("konsinye", true).limit(1);
+  if (k?.[0]?.konsinye_pay_pct != null) return Number(k[0].konsinye_pay_pct);
+  const { data: b } = await supa.from("brands").select("konsinye_pay_pct").eq("store_id", storeId).eq("name", tedarikci).eq("konsinye", true).limit(1);
+  if (b?.[0]?.konsinye_pay_pct != null) return Number(b[0].konsinye_pay_pct);
+  const { data: h } = await supa.from("konsinye_hesaplar").select("pay_pct").eq("store_id", storeId).eq("tedarikci", tedarikci).not("pay_pct", "is", null).order("donem", { ascending: false }).limit(1);
+  return h?.[0]?.pay_pct != null ? Number(h[0].pay_pct) : null;
+}
+
+function tedarikciHtml(h: Hesap, etiket: string): string {
+  const marka = esc(h.tedarikci.toUpperCase());
+  const adet = Number(h.adet || 0);
+  const ozet = adet > 0
+    ? `<p style="margin:0 0 10px">Satılan: <b>${adet.toLocaleString("tr-TR")} adet</b> · Toplam (perakende): <b>${tl(Number(h.perakende || 0))}</b> · ${marka} payı (ödenecek): <b>${tl(Number(h.tedarikci_pay || 0))}</b></p>`
+    : `<p style="margin:0 0 10px">Bu dönemde ${marka} ürünü satışı olmadı. Ödenecek tutar: <b>0 ₺</b>.</p>`;
+  const odendi = h.durum === "odendi" ? `<p style="margin:0 0 10px">Bu dönemin ödemesi yapıldı.</p>` : "";
+  return `<!doctype html><html><body style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#111;margin:0;padding:16px">
+<p style="margin:0 0 10px">Merhabalar,</p>
+<p style="margin:0 0 10px">Not in Paris ${esc(etiket)} satış raporunuz ektedir.</p>
+${ozet}${odendi}<p style="margin:0 0 10px;color:#555;font-size:12px">Paylar perakende (etiket) fiyatı üzerinden hesaplanmıştır; KDV dahildir. Ödenmiş satışlar, işletme günü esas alınır.</p>
+<p style="margin:0 0 10px">Sorularınız için bu e-postayı yanıtlayabilirsiniz.</p>
+<p style="margin:0">Not in Paris · Fethiye</p>
+</body></html>`;
+}
+
+// deno-lint-ignore no-explicit-any
+async function tedarikciModu(supa: any, o: TedarikciIstek): Promise<Response> {
+  const { data: kayitlar, error } = await supa.from("konsinye_tedarikci_mail")
+    .select("id, tedarikci, alicilar, cc, yanit, son").eq("store_id", o.storeId).eq("aktif", true).order("tedarikci");
+  if (error) return json({ error: "konsinye_tedarikci_mail okunamadı: " + error.message }, 500);
+  // deno-lint-ignore no-explicit-any
+  const liste = ((kayitlar || []) as any[]).filter((k) => !o.tedarikci || k.tedarikci === o.tedarikci);
+  if (!liste.length) return json({ ok: true, donem: o.donem, sonuc: [], mesaj: "Aktif tedarikçi e-postası yok." });
+
+  const oku = async () => {
+    const { data, error: e } = await supa.from("konsinye_hesaplar").select("*").eq("store_id", o.storeId).eq("donem", o.donem);
+    if (e) throw new Error("konsinye_hesaplar okunamadı: " + e.message);
+    return (data || []) as Hesap[];
+  };
+  let hesaplar: Hesap[];
+  try {
+    hesaplar = await oku();
+    if (!hesaplar.length) {
+      const { error: e } = await supa.rpc("nip_konsinye_hesap_kes", { p_store_id: o.storeId, p_donem: o.donem });
+      if (e) throw new Error("kesim yapılamadı: " + e.message);
+      hesaplar = await oku();
+    }
+  } catch (e) {
+    return json({ error: (e as Error).message }, 500);
+  }
+
+  const sonuc: Record<string, unknown>[] = [];
+  for (const k of liste) {
+    const alicilar = adresler(k.alicilar);
+    const cc = adresler(k.cc).filter((a) => !alicilar.includes(a));
+    const yanit = typeof k.yanit === "string" && eposta(k.yanit.trim()) ? k.yanit.trim().toLowerCase() : undefined;
+    if (!alicilar.length) { sonuc.push({ tedarikci: k.tedarikci, ok: false, mesaj: "alıcı yok" }); continue; }
+    if (!o.zorla && !o.deneme && k.son?.donem === o.donem && k.son?.ok) {
+      sonuc.push({ tedarikci: k.tedarikci, ok: true, atlandi: true, mesaj: "bu dönem zaten gönderildi" });
+      continue;
+    }
+    const h: Hesap = hesaplar.find((x) => x.tedarikci === k.tedarikci) || {
+      tedarikci: k.tedarikci, donem: o.donem, pay_pct: await payBul(supa, o.storeId, k.tedarikci),
+      adet: 0, perakende: 0, satis: 0, tedarikci_pay: 0, bizim_pay: 0, satirlar: [], durum: "bekliyor",
+    };
+    const ek: Ek = { ad: dosyaAdi(h.tedarikci, o.donem), icerik: raporXlsx(h, o.hazirlanma) };
+    const marka = h.tedarikci.toUpperCase();
+    const konu = `NOT IN PARIS - ${marka} ${o.etiket} Satış Raporu`;
+    if (o.deneme) {
+      sonuc.push({ tedarikci: k.tedarikci, deneme: true, alicilar, cc, yanit: yanit || null, konu, dosya: ek.ad, boyut: ek.icerik.length,
+        adet: Number(h.adet || 0), odenecek: Number(h.tedarikci_pay || 0), pay_pct: h.pay_pct, durum: h.durum });
+      continue;
+    }
+    let kayit: Record<string, unknown>;
+    try {
+      const s = await mailGonder(alicilar, konu, tedarikciHtml(h, o.etiket), [ek], { cc, yanit });
+      kayit = { ok: true, mesaj: `gönderildi (${s})` };
+    } catch (e) {
+      const m = (e as Error).message;
+      const tg = await telegramaGonder(supa, [ek],
+        `📎 ${marka} — ${o.etiket} raporu tedarikçiye e-postayla gönderilemedi (${m.slice(0, 160)}).\nDosya burada; elle iletebilirsin.`);
+      if (!tg) {
+        try {
+          const { data: yon } = await supa.from("staff").select("telegram_chat_id").eq("role", "admin").eq("is_active", true).not("telegram_chat_id", "is", null);
+          for (const y of yon || []) {
+            await supa.rpc("nip_tg_gonder", { p_chat_id: String(y.telegram_chat_id), p_metin: `⚠️ ${marka} ${o.etiket} raporu tedarikçiye gönderilemedi: ${m.slice(0, 300)}`, p_kaynak: "konsinye_mail" });
+          }
+        } catch (_e) { /* telegram yoksa sessiz */ }
+      }
+      kayit = { ok: false, mesaj: tg ? `${m} Dosya Telegram'a gönderildi.` : m, telegram: tg };
+    }
+    const son = { at: new Date().toISOString(), donem: o.donem, kaynak: o.cron ? "cron" : "panel", dosya: ek.ad,
+      odenecek: Number(h.tedarikci_pay || 0), ...kayit };
+    try {
+      await supa.from("konsinye_tedarikci_mail").update({ son, updated_at: new Date().toISOString() }).eq("id", k.id);
+    } catch (_e) { /* kayit yazilamazsa sonuc degismez */ }
+    sonuc.push({ tedarikci: k.tedarikci, ...kayit });
+  }
+  const hepsi = sonuc.every((s) => s.ok !== false);
+  return json({ ok: hepsi, donem: o.donem, sonuc }, hepsi ? 200 : 502);
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ error: "POST bekleniyor" }, 405);
@@ -146,6 +268,15 @@ Deno.serve(async (req: Request) => {
   const etiket = donemEtiketi(donem);
   const simdi = istanbul();
   const hazirlanma = `${simdi.gun}.${simdi.ay}.${simdi.yil}`;
+
+  // --- Tedarikciye kendi raporu (mod: "tedarikci") ---
+  if (body.mod === "tedarikci") {
+    return await tedarikciModu(supa, {
+      storeId, donem, etiket, hazirlanma, cron,
+      tedarikci: typeof body.tedarikci === "string" ? body.tedarikci : null,
+      deneme: body.deneme === true, zorla: body.zorla === true,
+    });
+  }
 
   // --- Alicilar: ayar; admin istekte ayri adres verebilir ---
   const { data: ayar } = await supa.from("konsinye_mail").select("alicilar").eq("store_id", storeId).maybeSingle();
