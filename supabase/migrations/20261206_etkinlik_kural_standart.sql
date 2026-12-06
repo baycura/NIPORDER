@@ -26,9 +26,10 @@
 --
 -- PANEL: yeni gece formunda KURALLAR kutusu BOS birakilabilir; standart metin
 -- kayitta kendiliginden yazilir. Geceye OZEL ek (yalniz o gece gecerli bir
--- cumle) kural kutusuna degil "note" alanina yazilir: site formu notu
--- kurallarin altinda listeler. Kural kutusuna yazilan metin o geceyi
--- standarttan cikarir; cumle sonradan degisse de o gece kendi metninde kalir.
+-- cumle) kural kutusuna degil "note" alanina (panelde MUSTERIYE NOT) yazilir:
+-- site formu notu kurallarin altinda listeler. Kural kutusuna yazilan metin o
+-- geceyi standarttan cikarir; cumle sonradan degisse de o gece kendi metninde
+-- kalir.
 --
 -- ANAHTAR KAPALIYKEN (eski rezervasyon veritabani ana kaynak) tetikleyici ve
 -- esitleme HICBIR SEY yapmaz: kopru etkinlikleri oradan oldugu gibi kopyalar.
@@ -52,6 +53,12 @@
 --   Bos metin = standart yok, tetikleyici durur; gecelerdeki metin yerinde
 --   kalir. NULL yazilmaz: dosya yeniden calisirsa NULL'u yeniden tohumlar.
 -- ============================================================================
+
+-- Kilit beklerse hemen vazgec: nip_rez_ayar'i menu ve panel her acilista okur;
+-- kopru turu (5 dakikada bir) satirini tur boyunca kilitli tutar. Beklenirse
+-- okuyanlar bu dosyanin arkasinda kuyruga girer. "lock timeout" hatasinda
+-- hicbir sey degismemistir; dosya iki tur arasinda yeniden calistirilir.
+set local lock_timeout = '3s';
 
 -- ----------------------------------------------------------------------------
 -- 1) AYAR: standart metin
@@ -200,7 +207,6 @@ declare
   n_degisen int := 0; n_ozel int := 0;
   v_ozel text[] := '{}'::text[];
   r record;
-  i int;
 begin
   select a.yerel, array[a.kurallar, a.kurallar_en, a.kurallar_ru] into v_yerel, v_std
     from public.nip_rez_ayar a where a.tek for update;
@@ -302,7 +308,6 @@ declare
   v_once text[];
   v_eski text[] := '{}'::text[];
   v_s json;
-  i int;
 begin
   if not (v_dogrudan or public.nip_yonetici_mi()) then
     raise exception 'etkinlik kurallari: yalniz yonetici' using errcode = '42501';

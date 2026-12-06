@@ -294,6 +294,97 @@ Dosyalar: `supabase/reserve_migrations/20261203_site_rez_eposta.sql`,
 `supabase/functions/rez-bildirim/{index,qr,mail}.ts`,
 `supabase/functions/konsinye-mail/mail.ts`.
 
+## Etkinlik kuralları: tek standart metin (06.12.2026)
+
+Sahip: "Hep bi şekilde olsun kurallar."
+
+Yaklaşan gecelerin kural metninde bir cümle değişti. Paneldeki yeni gece formu
+kural kutusunu boş açtığı için metin her gecede yeniden yazılıyor ya da eski
+bir geceden kopyalanıyordu; elle taşınan metin eski cümleyi geri getirir.
+Artık metin tek yerde durur ve kutu boş bırakılır.
+
+- **Standart metin** Order veritabanında, `nip_rez_ayar` satırında durur:
+  `kurallar` (Türkçe), `kurallar_en`, `kurallar_ru`. Türkçe metin yaklaşan
+  gecelerin taşıdığı 7 paragraftır ("esnasında"dan sonraki çift boşluk
+  düzeltildi; başka harf değişmedi). İngilizce ve Rusça boş: çeviri yok, o
+  dillerde bugünkü gibi Türkçe metin görünür. Tabloyu tarayıcı okuyamaz.
+- **Yeni gece.** KURALLAR kutusu boş bırakılır; kayıtta standart metin
+  kendiliğinden yazılır (`trg_events_kural_standart`: `events` tablosunda
+  kayıttan önce, yöneticinin kendi oturumunda da çalışır). Boş, yalnız boşluk
+  ya da `null` aynıdır. Var olan gecede kutu silinip kaydedilirse standart
+  geri gelir; kuralı boş kalmış eski gece başka bir alanı değişince de
+  standardı alır. Ayar okunamazsa gece yazıldığı gibi kaydedilir, hata vermez.
+- **İstisna.** Kutuya metin yazılan gece o metinle kalır; standart sonradan
+  değişse de değişmez. Yalnız o geceye özel ek, kural kutusuna değil
+  **Müşteriye not** alanına yazılır (site formu notu kuralların altında
+  listeler); gece standartta kalır.
+- **Cümleyi değiştirmek.** Tek yer; panelde ekranı henüz yok, SQL oturumundan
+  (ya da yönetici oturumundan `rpc`; başkası reddedilir):
+
+  ```sql
+  select public.nip_rez_kurallar_yaz($k$
+  Birinci paragraf.
+
+  İkinci paragraf.
+  $k$);                       -- çeviriyle: nip_rez_kurallar_yaz(tr, en, ru)
+  select kurallar from public.nip_rez_ayar;    -- bugünkü metin
+  ```
+
+  Metnin tamamı verilir; satır sonları ve fazla boşluk temizlenir, boş Türkçe
+  metin reddedilir (`hata: 'bos'`). Aynı çağrı yaklaşan geceleri (bugün,
+  İstanbul günü, ve sonrası) yeniden yazar: kuralı boş olan ya da **önceki**
+  standardı taşıyan gece yeni metne geçer (boşluk farkı sayılmaz); geçmiş
+  gecelere dokunulmaz. Yanıt `{ ok, degisen, ozel, ozel_geceler }`: `ozel`
+  kendi metnini taşıdığı için dokunulmayan yaklaşan gece sayısı,
+  `ozel_geceler` tarihi ve adı. Beklenmeyen bir gece orada çıkıyorsa kutusu
+  panelde boşaltılıp kaydedilir. `kurallar` sütunu elle değiştirilmez (geceler
+  eski cümlede kalır). Aynı metinle yeniden çağrı zararsızdır.
+- **Çeviri.** `p_en` / `p_ru` verilmezse o dilin standardına dokunulmaz; `''`
+  o dilin standardını kaldırır. Standart çeviri yalnız Türkçesi standart olan
+  geceye yazılır (kendi Türkçe metni olan gecede çeviri boş kalır, o gecenin
+  Türkçesi görünür). Türkçe değişip çeviri verilmezse yanıtta `ceviri_eski`
+  döner: o dildeki standart hâlâ eski Türkçenin çevirisidir.
+- **Web sitesi.** Değişen geceleri 5 dakikalık köprü turu yollar. Fonksiyon
+  siteyi kendisi çağırmaz (ağ çağrısı, müşteri talebinin ve onayın kilitlediği
+  gece satırları kilitliyken yapılırdı). Hemen gitsin istenirse çağrıdan sonra
+  **ayrı** sorguyla `select public.nip_rez_site_etkinlik_gonder();` (yönetici
+  oturumunda `nip_rez_site_simdi()`).
+- **`yerel` anahtarı kapalıyken** (eski rezervasyon veritabanı ana kaynak)
+  tetikleyici hiçbir şey yapmaz; köprü geceleri oradan olduğu gibi kopyalar.
+  `nip_rez_kurallar_yaz` metni saklar, gecelere dokunmaz (`atlandi:
+  'anahtar-kapali'`). Anahtar yeniden açılınca aynı metinle bir kez çağrılır.
+- **Göç** (`20261206_etkinlik_kural_standart.sql`): sütunlar, tetikleyici,
+  fonksiyon; yaklaşan gecelerden metni standartla aynı olan (çift boşluklu) ya
+  da boş olan standart metne çekilir. Geçmiş geceler ve kendi metni olan
+  geceler kalır (sayısını göç iletisi söyler). Tekrar çalıştırılabilir;
+  değiştirilmiş standardı geri almaz. `trg_events_rez_kopya` aynı kalır.
+  Kilit 3 saniyede alınamazsa (köprü turu sürüyorsa) hiçbir şey değiştirmeden
+  durur; iki tur arasında yeniden çalıştırılır.
+- **Başka işletme** (`supabase/kurulum`): göç orada da çalışır ama NIP'in
+  metnini yazmaz (metin yalnız onu taşıyan bir etkinlik varsa yazılır);
+  standart boş kaldıkça tetikleyici durur.
+- **Kapatmak:** `update public.nip_rez_ayar set kurallar = '' where tek;`
+  (`null` değil: göç yeniden çalışırsa `null`'u doldurur).
+
+**KVKK:** yeni veri türü ya da amaç yok; metnin içeriği değişmedi.
+
+**Deneme** (yerelde; canlıya dokunulmadı): canlı sütunların ve RLS'in kopyası
+üzerinde, nesnelerin sahibi süper kullanıcı olmayan bir rolle, iki motorda
+(PGlite ve yerel PostgreSQL 16) 72 deneme: göç iki ve üç kez (son durum aynı),
+`begin … rollback` (iz yok), boş / özel kayıt, anahtar kapalı, standart boş,
+ayar okunamıyor (hata yok), yönetici olmayan oturum, eşitleme (dün ve geçmiş
+kalır; gün İstanbul'a göre), `nip_rez_kurallar_yaz` (yetki, boş metin, sayılar,
+çeviri, CRLF), kilit. Göç dosyasının bilerek bozulmuş 23 kopyasının her
+birinde en az bir deneme düşüyor.
+
+**Açık:** kural kutusunun altına "boş bırak: standart metin yazılır"
+açıklaması (`ReservePage.jsx`; ayrı iş). Standardı panelden okuyan /
+değiştiren ekran yok. İngilizce ve Rusça çeviri yok. Açık kalmış bir düzenleme
+formu standart değiştikten sonra kaydedilirse eski cümleyi o geceye kendi
+metni olarak yazar; gece bir sonraki çağrıda `ozel_geceler`de görünür.
+
+**Dağıtım (bekliyor):** göç Order veritabanına uygulanmadı.
+
 ## Koruma (inceleme bulgusu, kapatıldı)
 
 RESERVE'de `own_profile` ve `res_own` politikaları satırın bütün kolonlarını
