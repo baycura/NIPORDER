@@ -370,7 +370,7 @@ Artık metin tek yerde durur ve kutu boş bırakılır.
 
 **Deneme** (yerelde; canlıya dokunulmadı): canlı sütunların ve RLS'in kopyası
 üzerinde, nesnelerin sahibi süper kullanıcı olmayan bir rolle, iki motorda
-(PGlite ve yerel PostgreSQL 16) 72 deneme: göç iki ve üç kez (son durum aynı),
+(PGlite ve yerel PostgreSQL 16) 74 deneme: göç iki ve üç kez (son durum aynı),
 `begin … rollback` (iz yok), boş / özel kayıt, anahtar kapalı, standart boş,
 ayar okunamıyor (hata yok), yönetici olmayan oturum, eşitleme (dün ve geçmiş
 kalır; gün İstanbul'a göre), `nip_rez_kurallar_yaz` (yetki, boş metin, sayılar,
