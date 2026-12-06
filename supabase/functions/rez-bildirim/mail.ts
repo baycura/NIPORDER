@@ -45,6 +45,10 @@ const gondericiOku = (): Gonderici | null => gondericiCoz(Deno.env.get("MAIL_FRO
 // Saglayici anahtari reddederse (401) bu da kurulum eksigidir: yeni anahtar
 // girilene kadar deneme sayilmaz.
 const GECERSIZ = "E-posta anahtarı geçersiz (sağlayıcı reddetti). Supabase > Edge Functions > Secrets bölümündeki BREVO_API_KEY yeniden girilmeli.";
+// Brevo 401'i anahtar dogruyken de verir: istek hesabin tanimadigi bir IP'den
+// geldiyse (Brevo "Authorized IPs"; Edge Functions'in sabit IP'si yok). Ileti
+// iki nedeni de soyler; 160 karakteri gecmez (Telegram'a kesilerek gider).
+const GECERSIZ_BREVO = "Brevo reddetti (401): anahtar geçersiz ya da IP engeli. BREVO_API_KEY'i denetle; Brevo > Settings > Security > Authorized IPs > Deactivate blocking.";
 
 // Brevo: hesabin dogrulanmis (active) gonderici adresleri, hesaptaki sirayla.
 // MAIL_FROM yoksa ilki kullanilir; tercih edilen adres bu listede aranir.
@@ -61,7 +65,7 @@ async function brevoGondericiler(key: string): Promise<string[]> {
   } catch (e) {
     throw new MailHata("saglayici", `Brevo'ya ulaşılamadı: ${String((e as Error)?.message || e).slice(0, 200)}`);
   }
-  if (r.status === 401) throw new MailHata("anahtar-yok", GECERSIZ);
+  if (r.status === 401) throw new MailHata("anahtar-yok", GECERSIZ_BREVO);
   if (!r.ok) throw new MailHata("saglayici", `Brevo ${r.status}: ${(await r.text()).slice(0, 300)}`);
   let j: Record<string, unknown> = {};
   try { j = await r.json(); } catch (_e) { j = {}; }
@@ -123,7 +127,7 @@ export async function mailGonder(alicilar: string[], konu: string, html: string,
         ...(ekler.length ? { attachment: ekler.map((e) => ({ name: e.ad, content: b64(e.icerik) })) } : {}),
       }),
     });
-    if (res.status === 401) throw new MailHata("anahtar-yok", GECERSIZ);
+    if (res.status === 401) throw new MailHata("anahtar-yok", GECERSIZ_BREVO);
     if (!res.ok) throw new MailHata("saglayici", `Brevo ${res.status}: ${(await res.text()).slice(0, 300)}`);
     return "brevo";
   }

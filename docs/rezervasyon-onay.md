@@ -140,17 +140,30 @@ birlikte `email` ve `lang` (`tr` / `en` / `ru`) yazar.
 - Adres **yalnız teslimat adresidir**: hesap bağlamaz, kimlik sayılmaz,
   doğrulanmaz. Order müşteriyi yalnız profil kimliğiyle bağlar
   (`customers.reserve_profile_id`); köprünün `uyeler` bölümü doğrulanmış
-  profil adresini vermeye devam eder. Başkasının adresini yazan olursa posta
-  ancak personel onaylarsa gider.
+  profil adresini vermeye devam eder.
+- Formu dolduran (misafir de) başkasının adresini yazabilir. Posta yalnız
+  onaylanan talepte gider, ama onay kişiyi / talebi denetler, **adresi
+  değil**: paneldeki rezervasyon kartı adresi bugün göstermiyor. Onaylanan
+  talebin bileti yazılan adrese sorgusuz gider (içerik: formdaki ad,
+  etkinlik, tarih, kişi, kod, kurallar). Adresin kartta görünmesi ayrı iş
+  (`ReservePage.jsx`).
 - Köprü: `nip_gecis_verisi` → `rezervasyonlar[].email` = rezervasyonun adresi,
   yoksa profil adresi; `lang` = rezervasyonun dili, yoksa profil dili, yoksa
   `tr`. Order'da göç yok: `nip-rez-site-esitle` (5 dakikada bir) bu iki alanı
   zaten Order'daki `reservations.email / lang` alanlarına kopyalıyor;
   `nip_rez_onayla` oradan kuyruğa yazar.
+- Order'da `yerel` anahtarı kapatılırsa onay sitede verilir ve Order
+  onaylananları `nip_onaylananlari_ver`'den çeker. Göç onu da aynı kuralla
+  yamalar (rezervasyonun adresi / dili, yoksa profilinki): formdaki adres ve
+  dil iki modda da geçerli. Beklenen ifade depodaki tanımdır; canlı tanım
+  farklıysa göç durur, hiçbir şey değişmez.
 - `profiles.language` sitede hiç yazılmadı (hepsi `tr`). Form `lang`
   göndermezse İngilizce sitede yazan misafire Türkçe e-posta gider.
 - Sıra: göç, formu değiştiren site sürümünden **önce** uygulanır (sütun yokken
-  `email` ile gelen kayıt reddedilir).
+  `email` ile gelen kayıt reddedilir). Önce göçün başındaki sorguyla sitenin
+  kendi fonksiyonlarına bakılır: `reservations`'a dokunup `email` ya da
+  `lang` adını niteliksiz kullanan (ya da bu adda değişkeni / parametresi
+  olan) fonksiyon yeni sütunla hata verir ya da sessizce sütunu okur.
 
 **E-postadaki QR** (`rez-bildirim`)
 
@@ -224,6 +237,11 @@ kuralları okumasını söyleriz."
   iki klasörde aynıdır).
 - Durum (03.12.2026): `BREVO_API_KEY` girilmedi; bugüne kadar hiç e-posta
   gitmedi. Anahtar yokken kayıtlar `anahtar-yok` ile bekler, deneme sayılmaz.
+- Brevo isteği reddederse (401) de kayıt `anahtar-yok` olur. Brevo 401'i iki
+  nedenle verir: anahtar yanlış ya da istek hesabın tanımadığı bir IP'den
+  geldi (Brevo'nun IP engeli; Edge Functions'ın sabit IP'si yok). Anahtar
+  girildiği hâlde `anahtar-yok` sürüyorsa aşağıdaki 5. adıma bakılır.
+  Konsinye raporunun hata iletisi de ikisini birden söyler.
 
 Sahibin bir kez yapacağı:
 
@@ -231,11 +249,17 @@ Sahibin bir kez yapacağı:
 2. Brevo → Senders, Domains & Dedicated IPs → Senders → "Add a sender":
    `bonjour@notinparis.me`. O kutuya gelen doğrulama e-postasını onayla.
 3. Aynı sayfa → Domains → "Add a domain": `notinparis.me`. Brevo'nun
-   gösterdiği DKIM ve DMARC kayıtlarını alan adının DNS yönetimine ekle,
-   "Authenticate" ile doğrulat. Alan adı doğrulanmazsa posta spam'e düşebilir
-   ya da Brevo gönderen adresini değiştirebilir.
+   gösterdiği **bütün** kayıtları (Brevo code TXT, DKIM, DMARC) alan adının
+   DNS yönetimine ekle, "Authenticate" ile doğrulat. Biri eksikse alan adı
+   doğrulanmaz: posta spam'e düşebilir ya da Brevo gönderen adresini
+   değiştirebilir.
 4. Brevo → SMTP & API → API Keys → yeni anahtar üret.
-5. Supabase (Order) → Edge Functions → Secrets → `BREVO_API_KEY` = o anahtar.
+5. Brevo → Settings → Security → Authorized IPs: IP engeli açıksa
+   "Deactivate blocking". Açık kalırsa Brevo, Supabase'in değişen IP'lerinden
+   gelen isteği anahtar doğru olsa da reddeder (401). Brevo bu engeli hesap
+   bir süre kullanıldıktan sonra kendiliğinden açabiliyor: posta bir gün
+   `anahtar-yok`a düşerse ilk bakılacak yer burası.
+6. Supabase (Order) → Edge Functions → Secrets → `BREVO_API_KEY` = o anahtar.
    İsteğe bağlı: `REZ_MAIL_FROM`.
 
 Anahtar girilince bekleyen bildirimler kendiliğinden gider (saatte bir yeniden
@@ -253,7 +277,10 @@ etkinliğin herkese açık kural metnidir (kişisel veri değil); kabul kaydı
 CRC doğru; e-posta üç dilde, ad / etkinlikteki HTML zararsız yazılıyor; gönderen
 seçimi (tercih var / yok / `MAIL_FROM` / anahtar yok); `GET ?qr=`, 400, 405,
 401; fonksiyon gerçek Deno 2.9'da çalıştı. Göç, canlı tanımların kopyası
-üzerinde yerel Postgres'te iki kez çalıştırıldı. Koşullar: canlıdaki 7
+üzerinde yerel Postgres'te iki kez çalıştırıldı (`nip_onaylananlari_ver`
+için depodaki tanımın kopyası; köprü modunda da formdaki adres / dil
+dönüyor). Başlıktaki sorgu `lang` kullanan fonksiyonu da buluyor. Brevo
+401'inde ileti IP engelini de söylüyor. Koşullar: canlıdaki 7
 madde QR'ın hemen altında (HTML sırası ve 420 px ekran görüntüsü, üç dil);
 kural yokken e-posta önceki sürümle bayt bayt aynı; kuraldaki HTML zararsız;
 `en` / `ru` çeviri boşken Türkçe, doluyken kendi metni; sorgu hatasında

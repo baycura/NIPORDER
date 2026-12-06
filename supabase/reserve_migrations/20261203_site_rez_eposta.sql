@@ -11,6 +11,8 @@
 --   b) nip_rez_koru: tarayicidan gelen kayitta bu iki alani temizler
 --   c) nip_gecis_verisi: Order koprusune rezervasyonun kendi adresini / dilini
 --      verir; bossa eskisi gibi profilinkini
+--   d) nip_onaylananlari_ver: ayni kural; Order'da "yerel" anahtari
+--      kapaliyken (onay sitede verilir) kullanilan onay akisi icin
 --
 -- KIM OKUR (RLS degismedi; tablo yetkisi anon + authenticated, satiri RLS secer):
 --   * uye yalniz KENDI satirlarini (res_own: profile_id = auth.uid()),
@@ -28,23 +30,33 @@
 --     (customers.reserve_profile_id); bu adrese hic bakmaz.
 --   * nip_gecis_verisi'nin 'uyeler' bolumu DEGISMEZ: uye kimligi dogrulanmis
 --     profil adresidir.
---   * Adres dogrulanmaz; formu dolduran baskasinin adresini de yazabilir. Bu
---     yuzden posta YALNIZ personel onayindan sonra gider: onaylanmayan talep
---     kimseye posta gondermez. Icerik: etkinlik, tarih, kisi sayisi, kod.
+--   * Adres DOGRULANMAZ; formu dolduran (misafir de) baskasinin adresini
+--     yazabilir. Posta yalniz onaylanan talepte gider (talep basina bir
+--     bilet). Ama personel onayi KISIYI / TALEBI denetler, ADRESI DEGIL:
+--     Order panelindeki rezervasyon karti adresi bugun gostermiyor
+--     (ReservePage.jsx). Onaylanan talebin bileti yazilan adrese sorgusuz
+--     gider. Icerik: formdaki ad, etkinlik, tarih, kisi sayisi, kod, etkinlik
+--     kurallari. Adresin kartta gorunmesi ayri istir (Order paneli).
 --
--- UYGULAMADAN ONCE (elle, bir kez): "email" adini niteliksiz kullanan ve
--- reservations'i baska tabloyla birlestiren fonksiyon varsa yeni sutun adi
--- belirsiz kilar ("column reference email is ambiguous"). Bu depodaki RESERVE
--- fonksiyonlarinda yok; sitenin kendi fonksiyonlari icin bakilir:
+-- UYGULAMADAN ONCE (elle, bir kez): iki yeni sutun adi ("email", "lang")
+-- reservations'i okuyan bir fonksiyonda NITELIKSIZ geciyorsa anlami degisir:
+--   * reservations'i ayni adda sutunu olan tabloyla birlestiren sorgu:
+--     "column reference ... is ambiguous" hatasi,
+--   * ayni adda degiskeni / parametresi olan plpgsql fonksiyonu: ayni hata,
+--   * ayni adda parametresi olan SQL fonksiyonu: hata YOK, ad sessizce
+--     parametre yerine yeni sutunu gosterir.
+-- Bu depodaki RESERVE fonksiyonlarinda yok; sitenin kendi fonksiyonlari icin
+-- bakilir (iki ad birden):
 --   select p.oid::regprocedure from pg_proc p
 --    where p.pronamespace = 'public'::regnamespace
---      and p.prosrc ~* '\mreservations\M' and p.prosrc ~* '\memail\M';
---   (donenlerde "email" hep "p.email" / "r.email" / "new.email" gibi nitelikli
---    olmali.)
+--      and p.prosrc ~* '\mreservations\M' and p.prosrc ~* '\m(email|lang)\M';
+--   (donenlerde reservations'a degen sorguda iki ad da "r.email" / "new.lang"
+--    gibi nitelikli olmali; fonksiyonda bu adda degisken / parametre olmamali.)
 --
 -- SIRA: bu dosya, formu e-posta / dil gonderen site surumunden ONCE uygulanir
 -- (sutun yokken gelen kayit reddedilir). Order tarafinda goc gerekmez
--- (reservations.email / lang orada var; kopru g.email, g.lang okur).
+-- (reservations.email / lang orada var; kopru g.email, g.lang okur; yerel
+-- kapaliyken nip_reserve_onaylari_isle r.email, r.lang okur).
 -- Uygulama: elle (MCP apply_migration), RESERVE projesinde.
 -- Yalniz EKLEME; tekrar calistirilabilir. Hicbir satir degismez.
 -- ============================================================================
@@ -196,6 +208,51 @@ begin
     raise exception 'nip_gecis_verisi: yazilan tanim beklenen gibi degil';
   end if;
   raise notice 'nip_gecis_verisi: rezervasyonun kendi e-postasi / dili okunuyor';
+end
+$$;
+
+-- ----------------------------------------------------------------------------
+-- d) ONAY AKISI, KOPRU MODU: nip_onaylananlari_ver
+-- ----------------------------------------------------------------------------
+-- Order'da "yerel" anahtari KAPALIYKEN (nip_rez_yerel_mi() = false) onay
+-- sitede verilir; Order onaylananlari bu fonksiyondan ceker
+-- (nip_reserve_onay_kontrol -> nip_reserve_onaylari_isle) ve bilet
+-- e-postasini buradaki email / lang ile kuyruga yazar. c) ile ayni kural:
+-- once rezervasyonun kendi adresi / dili, bossa profilinki (lang icin en son
+-- 'tr'). Boylece formdaki adres ve dil iki modda da gecerlidir. Yerel modda
+-- bu fonksiyon cagrilmaz.
+--
+-- YONTEM c) ile ayni. Beklenen ifade depodaki tanimdir
+-- (20261110_uyelik_onaysiz_rez_onayli.sql); canli tanim bu dosya yazilirken
+-- okunmadi. Ifade yoksa ya da birden cok yerde geciyorsa durur (butun dosya
+-- geri alinir); elle bakilir. Yetkiler (grant) korunur.
+do $$
+declare
+  v_imza  regprocedure := 'public.nip_onaylananlari_ver(text)'::regprocedure;
+  v_tanim text;
+  v_son   text;
+  v_eski  text := $e$'email', lower(trim(p.email)), 'lang', coalesce(p.language, 'tr'),$e$;
+  v_yeni  text := $y$'email', coalesce(nullif(lower(btrim(r.email)), ''), nullif(lower(btrim(p.email)), '')), 'lang', coalesce(nullif(r.lang, ''), p.language, 'tr'),$y$;
+  n       int;
+begin
+  v_tanim := pg_get_functiondef(v_imza);
+  n := (length(v_tanim) - length(replace(v_tanim, v_eski, ''))) / length(v_eski);
+  if n = 0 then
+    if position(v_yeni in v_tanim) > 0 then
+      raise notice 'nip_onaylananlari_ver: rezervasyonun kendi e-postasi / dili zaten okunuyor; degisiklik yok';
+      return;
+    end if;
+    raise exception 'nip_onaylananlari_ver: beklenen ifade bulunamadi; elle bakilmali';
+  end if;
+  if n <> 1 then
+    raise exception 'nip_onaylananlari_ver: beklenen ifade % yerde geciyor (1 olmali); elle bakilmali', n;
+  end if;
+  execute replace(v_tanim, v_eski, v_yeni);
+  v_son := pg_get_functiondef(v_imza);
+  if position(v_yeni in v_son) = 0 or position(v_eski in v_son) > 0 then
+    raise exception 'nip_onaylananlari_ver: yazilan tanim beklenen gibi degil';
+  end if;
+  raise notice 'nip_onaylananlari_ver: rezervasyonun kendi e-postasi / dili okunuyor';
 end
 $$;
 
