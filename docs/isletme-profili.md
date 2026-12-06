@@ -314,6 +314,33 @@
   kopyası; 25'teki Beyond Sahara rotası da içinde). Yayındaki tema
   araçla yazılamıyor (Shopify kuralı); yayına alma Shopify yönetim
   panelinden: Online Store → Themes → nip-website-26 → Publish.
+  (26, 03.12.2026 akşamı yayına alındı.)
+
+## Site rezervasyon formu: düzeltmeler, telefon, bilet e-postası (sahip, 2026-12-03 / 06)
+- Sahip testinde: "telefonla alakalı hata veriyor ama telefon yazacak yer
+  yok", "sayfa tam mobile uyumlu değil, tuşlar kenarda kalıyor". Ayrıca:
+  "rezervasyon QR biletini otomatik gönderebilmemiz için bir mail adresi
+  yazsalar, bonjour@notinparis.me'den gönderelim"; "telefonu + ve 0 ile sen
+  başlat"; "yabancılar da üye oluyor"; "kabul ettikleri koşullar QR'ın hemen
+  altında yazsın".
+- Form (`snippets/reserve-drawer.liquid`; kopyası `docs/site/`):
+  - Profilinde telefon yoksa zorunlu telefon alanı açılır; numara üyeliğe de
+    kaydedilir. Alan "+" ile başlar; Türkçe bağlamda "+90 " hazır gelir.
+    0532… → +90 532…, 00… → +…; kayıt "+rakamlar" (Order'ın `nip_tel_duzelt`
+    kuralıyla aynı sonucu verir).
+  - Zorunlu "E-mail for your ticket" alanı (üyenin adresi hazır gelir).
+    Rezervasyona `email` ve `lang` olarak yazılır (RESERVE göçü
+    `supabase/reserve_migrations/20261203_site_rez_eposta.sql`, 06.12'de
+    uygulandı).
+  - Mobilde onay düğmesi ekranda; etkinlik numarası gerçek seri numarası
+    (#143; `assets/nip-supabase.js`); aynı geceye ikinci talep, kayıt
+    sürerken çift gönderim ve ham hata yazıları engellendi.
+- Bilet e-postası: onayda, QR kod (görsel + ek) ve hemen altında etkinliğin
+  kuralları; ayrıntı ve sahibin bir kez yapacağı Brevo kurulumu
+  `docs/rezervasyon-onay.md`. `rez-bildirim` 06.12'de yayınlandı (sürüm 4).
+  Brevo anahtarı girilene kadar e-posta gitmez; panel "gönderilemedi" der.
+- Tema: `nip-website-27 — Rezervasyon düzeltmeleri (YAYINLA)` (26'nın
+  kopyası; yalnız bu iki dosya farklı).
 
 ## Tek uygulama ve adres (sahip kararları, 2026-11-12)
 Sahip: "İki ayrı uygulama yerine rezervasyon uygulamasını direkt Order içinde

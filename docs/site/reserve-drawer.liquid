@@ -9,16 +9,72 @@
          be read.
        - Party size first, then the first and last name of everyone coming
          along (same rule as the Order menu).
+       - Ticket e-mail: required, prefilled with the sign-in address and
+         editable. Only an address the database keeps is accepted
+         (nip_rez_koru blanks one with < > ( ) , ; : " \ or a control
+         character). Saved on the request as email + lang: tr when the
+         storefront language (data-store-locale; layout/theme.liquid pins
+         <html lang> to "en") or <html lang> starts with tr, otherwise en.
+         If the database does not have those two columns yet, the request is
+         saved once more without them.
+       - Phone: the member profile is read when the drawer opens. A profile
+         with a phone keeps the field hidden and that phone is used. With no
+         phone (or an unreadable profile) a required "Your phone" field
+         shows; the typed number goes on the request and is also saved to
+         the member profile (best effort). A request never goes out without
+         a phone.
+         The number is always written with its country code. The field opens
+         with "+90 " on a Turkish page or browser and with "+" for everyone
+         else (members come from abroad too); only that start counts as
+         empty. While typing, pasting or leaving the field only the start is
+         corrected: 00 becomes +, 0532… becomes +90 532…, +90 0… loses the
+         0, a deleted + comes back, a second + after the code starts again.
+         Digits are never regrouped and the caret is left where it was, but
+         never in front of the + (in a field holding only the code, after
+         the code); anything that still lands in front of it is kept.
+         Invisible marks and other dashes from a copied number are ignored.
+         On leaving the field (and on submit) a Turkish mobile written
+         without a code (532 123 45 67) becomes +90 532 123 45 67, as Order
+         reads it.
+         Saved as "+" and digits only (+905321234567), 8 to 15 digits; a
+         number starting with 90 must be a whole Turkish one (12 digits, 2–4
+         landline or 5 mobile after the code, so 07911… from abroad is not
+         taken for +90 7911…). These rules follow Order's nip_tel_duzelt (a
+         subset of what it accepts), so the reservation panel reads exactly
+         the digits saved here.
+       - Already reserved: before saving, the member's own pending/approved
+         request for the same night is looked up; if there is one, nothing
+         new is saved and its code is shown.
+       - One save at a time. Everything is copied at submit (night, party,
+         names, phone, e-mail, note) and only that copy is saved and shown.
+         While saving, +/-, close, scrim, Escape, the acknowledgement box and
+         opening another night are ignored; a save that takes longer than
+         25 seconds is given up as a connection problem. A retry for the
+         same night sends the same code as the attempt before it, so an
+         attempt that was given up but landed later cannot make a second
+         request (the code is unique; the member is shown that request).
+       - The acknowledgement box must be ticked; the submit handler itself
+         refuses otherwise.
+       - Errors are plain sentences (connection / not allowed for this night
+         / sign in again / try again). Raw database text only goes to
+         console.warn. Any edit clears the shown error.
+       - Dialog: role="dialog", labelled by the title, Tab stays inside (the
+         shared [data-nip-trap] trap in snippets/mobile-menu.liquid), focus
+         moves in on open and back to the event row on close.
        - The member's request is written where the site always wrote it;
-         the Order bridge carries it (name, phone, party size, names, note)
-         to the Order reservation panel within minutes.
+         the Order bridge carries it (name, phone, party size, names, note,
+         e-mail, language) to the Order reservation panel within minutes.
+         The QR ticket is e-mailed after the door approves.
      Keep this file whole when copying themes: style, markup and script work
      together. -->
 <style>
   .reserve-field[hidden] { display: none; }
   .reserve-count { display: flex; align-items: center; border: 1px solid var(--ink); width: max-content; }
   .reserve-count-btn { width: 48px; height: 44px; border: 0; background: var(--paper); color: var(--ink); font-family: var(--mono); font-size: 18px; cursor: pointer; }
-  .reserve-count-btn:hover:not(:disabled) { background: var(--ink); color: var(--paper); }
+  /* hover only where there is a pointer that hovers: on touch it stuck after a tap and looked selected */
+  @media (hover: hover) { .reserve-count-btn:hover:not(:disabled) { background: var(--ink); color: var(--paper); } }
+  .reserve-count-btn:active:not(:disabled) { background: var(--ink); color: var(--paper); }
+  @media (hover: none) { .reserve-drawer .reserve-btn:hover { background: var(--ink); color: var(--paper); } }
   .reserve-count-btn:disabled { color: var(--faint); cursor: not-allowed; }
   .reserve-count-btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
   .reserve-count-n { min-width: 48px; text-align: center; font-family: var(--mono); font-size: 16px; font-variant-numeric: tabular-nums; border-left: 1px solid var(--ink); border-right: 1px solid var(--ink); line-height: 44px; }
@@ -26,14 +82,27 @@
   .reserve-guest { display: flex; align-items: flex-end; gap: 12px; }
   .reserve-guest .n { font-family: var(--mono); font-size: 10px; letter-spacing: 0.08em; color: var(--faint); min-width: 18px; padding-bottom: 10px; }
   .reserve-guest input { flex: 1; min-width: 0; }
-  .reserve-guest input[aria-invalid="true"] { border-bottom-color: #C0392B; }
+  .reserve-guest input[aria-invalid="true"],
+  .reserve-field input[aria-invalid="true"] { border-bottom-color: #C0392B; }
+  .reserve-hd h3:focus { outline: 0; }
+  .reserve-foot .auth-error { flex-basis: 100%; margin: 0; }
+  .reserve-foot .reserve-btn { margin-left: auto; }
+  .reserve-mail { overflow-wrap: anywhere; }
+  /* Phone: the footer is a column there. With wrapping on and 100% flex-basis the items
+     spilled into extra columns and the button ended up off screen. */
+  @media (max-width: 700px) {
+    .reserve-drawer .reserve-foot { flex-wrap: nowrap; }
+    .reserve-drawer .reserve-foot .reserve-ack,
+    .reserve-drawer .reserve-foot .auth-error { flex-basis: auto; }
+    .reserve-drawer .reserve-foot .reserve-btn { margin-left: 0; }
+  }
 </style>
 <div class="auth-scrim" data-nip-reserve-scrim data-open="0" aria-hidden="true"></div>
-<aside class="reserve-drawer" data-nip-reserve data-open="0" aria-hidden="true">
+<div class="reserve-drawer" data-nip-reserve data-nip-trap data-open="0" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="nip-reserve-title">
   <div class="reserve-hd">
     <div>
       <span class="t-eyebrow">RSVP</span>
-      <h3 data-nip-reserve-title>Save your spot.</h3>
+      <h3 id="nip-reserve-title" tabindex="-1" data-nip-reserve-title>Save your spot.</h3>
     </div>
     <button class="cart-x" type="button" data-nip-reserve-close aria-label="Close">✕</button>
   </div>
@@ -74,13 +143,22 @@
         <span class="reserve-hint">Names go on the door list and are used only for this reservation.</span>
       </div>
       <div class="reserve-field">
+        <h6><label for="nip-reserve-email">E-mail for your ticket</label></h6>
+        <input type="email" id="nip-reserve-email" name="email" autocomplete="email" inputmode="email" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="254" required aria-describedby="nip-reserve-email-hint" data-nip-reserve-email>
+        <span class="reserve-hint" id="nip-reserve-email-hint">Your QR ticket is e-mailed to this address once the door approves your RSVP.</span>
+      </div>
+      <div class="reserve-field" data-nip-reserve-phonebox hidden>
+        <h6><label for="nip-reserve-phone">Your phone</label></h6>
+        <input type="tel" id="nip-reserve-phone" name="phone" autocomplete="tel" inputmode="tel" maxlength="32" required aria-describedby="nip-reserve-phone-hint" data-nip-reserve-phone>
+        <span class="reserve-hint" id="nip-reserve-phone-hint">Write it with the country code, e.g. +90 Türkiye, +44 UK. The door may call or message this number about your reservation. We save it to your membership.</span>
+      </div>
+      <div class="reserve-field">
         <h6>Anything we should know? <span class="opt">Optional</span></h6>
         <textarea name="notes" rows="2" maxlength="300" placeholder="Arrival time, anything else…"></textarea>
       </div>
       <div class="reserve-foot">
         <label class="reserve-ack"><input type="checkbox" data-nip-reserve-ack> I've read the above and I'll respect the room. No-shows count against my tier.</label>
-        <span class="t-meta">No-shows count against your tier</span>
-        <p class="auth-error" data-nip-reserve-error hidden role="alert" style="flex-basis:100%;margin:0;"></p>
+        <p class="auth-error" data-nip-reserve-error hidden role="alert"></p>
         <button type="submit" class="reserve-btn" data-nip-reserve-submit>Confirm RSVP →</button>
       </div>
     </form>
@@ -97,11 +175,12 @@
         <div><span class="l">People</span><span class="v num" data-nip-reserve-donecount></span></div>
         <div><span class="l">Status</span><span class="v">Pending door approval</span></div>
       </div>
+      <p>Your QR ticket will be e-mailed to <span class="reserve-mail" data-nip-reserve-donemail></span> once the door approves your RSVP.</p>
       <p>We&apos;ve noted your RSVP. Show this code at the door. Door opens thirty minutes before — no table seating, no assigned spot, just walk in.</p>
       <button class="reserve-btn" type="button" data-nip-reserve-close>Done →</button>
     </div>
   </div>
-</aside>
+</div>
 
 <script>
 (function () {
@@ -110,14 +189,145 @@
   var ORDER_URL = 'https://gbbxxcduuwdmvfayxzeg.supabase.co';
   var ORDER_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdiYnh4Y2R1dXdkbXZmYXl4emVnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYyNzQ2NDYsImV4cCI6MjA5MTg1MDY0Nn0.znsE_M_K0tp6wr386fMNzQ9mJsqtBmUMsRiy-ITig-s';
   var MAX = 20;
+  var LABEL = 'Confirm RSVP →';
+  var SAVE_TIMEOUT = 25000;
+  var TEXT = {
+    ack: 'Tick the box to confirm you have read the above.',
+    names: 'Add the first and last name of everyone coming with you.',
+    email: 'Enter a valid e-mail address for your ticket.',
+    phone: 'Check your phone number. Write it with the country code, for example +90 532 123 45 67.',
+    needPhone: 'Add your phone number so the door can reach you about this reservation.',
+    net: 'Connection problem. Check your internet and try again.',
+    denied: 'Your membership does not allow an RSVP for this night.',
+    auth: 'Please sign in again, then confirm your RSVP.',
+    other: "We couldn't save your RSVP. Please try again in a moment."
+  };
   var q = function (s) { return document.querySelector(s); };
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
   var setText = function (sel, v) { var el = q(sel); if (el) el.textContent = v; };
   var drawer = q('[data-nip-reserve]');
   if (!drawer) return;
+  var btn = q('[data-nip-reserve-submit]');
+  var ack = q('[data-nip-reserve-ack]');
+  var errBox = q('[data-nip-reserve-error]');
+  var emailIn = q('[data-nip-reserve-email]');
+  var phoneIn = q('[data-nip-reserve-phone]');
+  var phoneBox = q('[data-nip-reserve-phonebox]');
   var ev = null;          // { id, name, date, membersOnly, fee }
   var count = 1;
   var guests = [];        // [{ first, last }] for people 2..n
+  var saving = false;     // one save at a time
+  var openSeq = 0;        // goes up on every open/close: late profile and entry answers are dropped
+  var wasOpen = false;
+  var opener = null;      // the event row that opened the drawer (focus goes back to it)
+  var member = null;      // last profile read: { uid, email, name, phone, ok }
+  var emailTouched = false;
+  var phoneTouched = false;
+  var lastPhone = null;   // { uid, value }: phone typed during this visit, offered again to the same member if the profile still has none
+  var codes = {};         // member id + night → the request code used for it during this visit
+
+  var isOpen = function () { return drawer.getAttribute('data-open') === '1'; };
+  var focusEl = function (el) { if (!el || !el.focus) return; try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); } };
+  function showError(text) { if (!errBox) return; errBox.hidden = false; errBox.textContent = text; }
+  function clearError() { if (errBox && !errBox.hidden) { errBox.hidden = true; errBox.textContent = ''; } }
+  var normEmail = function (v) { return String(v || '').trim().toLowerCase(); };
+  // the shape the database keeps (nip_rez_koru blanks an address with < > ( ) , ; : " \ or a control character)
+  var validEmail = function (v) { return v.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v) && !/[\u0000-\u001f\u007f-\u009f<>(),;:"\\]/.test(v); };
+  // ticket language: the storefront language (the layout pins <html lang> to "en" and carries it in data-store-locale)
+  var pageLang = function () {
+    var de = document.documentElement;
+    return (/^tr/i.test(String(de.lang || '')) || /^tr/i.test(String(de.getAttribute('data-store-locale') || ''))) ? 'tr' : 'en';
+  };
+
+  // Phone. Always written with the country code: "+" and then digits.
+  // The field opens with "+90 " for a Turkish page or browser, with "+" for everyone else.
+  // (The layout pins <html lang> to "en"; the storefront language is in data-store-locale.)
+  function phonePrefix() {
+    var de = document.documentElement, nav = window.navigator || {};
+    var tr = function (v) { return /^tr/i.test(String(v || '')); };
+    return (tr(de.lang) || tr(de.getAttribute('data-store-locale')) || tr(nav.language) || tr(nav.languages && nav.languages[0])) ? '+90 ' : '+';
+  }
+  // "+" or "+90" and separators: nothing of the number written yet
+  var ONLY_CODE = /^\+[\s\-.()\[\]\/]*(?:9[\s\-.()\[\]\/]*0)?[\s\-.()\[\]\/]*$/;
+  // A copied number can carry invisible direction marks, other dashes, a full-width "+" or non-Latin digits.
+  function phoneChars(v) {
+    return String(v == null ? '' : v)
+      .replace(/[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '')
+      .replace(/\uff0b/g, '+')
+      .replace(/[\u2010-\u2015\u2212]/g, '-')
+      .replace(/[\u0660-\u0669\u06f0-\u06f9\uff10-\uff19]/g, function (c) { var n = c.charCodeAt(0); return String(n - (n >= 0xff10 ? 0xff10 : n >= 0x06f0 ? 0x06f0 : 0x0660)); });
+  }
+  // Corrects the start of the number only (no digit grouping):
+  //   no "+" → put back · 00… → +… · 0532… / +0532… → +90 532… · +90 0532… → +90 532… · +90 00… → +…
+  //   a second "+" right after the country code starts the number again ("+90 " then a pasted "+44 7911…").
+  //   written in front of the "+" (never dropped): in front of an empty "+" / "+90 " it goes after it.
+  // A lone 0 waits for the next digit: it may be the first half of 00. Spaces, dashes, dots,
+  // brackets and slashes between those first characters make no difference.
+  function fixPhone(v) {
+    var s = phoneChars(v).replace(/^\s+/, '');
+    // the 0 goes; what was written around it stays, and there is always something between the code and the number
+    var tr = function (m, a, b) { return '+90' + (b ? (/^\s+$/.test(a) ? '' : a) : (a || ' ')); };
+    var f = s.indexOf('+');
+    if (f > 0) s = ONLY_CODE.test(s.slice(f)) ? s.slice(f) + s.slice(0, f) : '+' + s.slice(0, f) + s.slice(f + 1);
+    for (var i = 0; i < 6; i++) {
+      var was = s, p = s.lastIndexOf('+');
+      if (p > 0 && /^\+[\d\s\-.()\[\]\/+]*$/.test(s.slice(0, p)) && s.slice(0, p).replace(/\D/g, '').length <= 2) s = s.slice(p);
+      if (s.charAt(0) !== '+') s = '+' + s;
+      s = s.replace(/^\+[\s\-.()\[\]\/]*0[\s\-.()\[\]\/]*0/, '+')
+        .replace(/^\+[\s\-.()\[\]\/]*9[\s\-.()\[\]\/]*0[\s\-.()\[\]\/]*0[\s\-.()\[\]\/]*0/, '+')
+        .replace(/^\+([\s\-.()\[\]\/]*)0(?=([\s\-.()\[\]\/]*)[1-9])/, tr)
+        .replace(/^\+[\s\-.()\[\]\/]*9[\s\-.()\[\]\/]*0([\s\-.()\[\]\/]*)0(?=([\s\-.()\[\]\/]*)[1-9])/, tr);
+      if (s === was) break;
+    }
+    return s;
+  }
+  // The number as it stands once written (leaving the field, submit): a Turkish mobile written without
+  // a code (10 digits starting with 5, read as Turkish by Order too) gets "+90 " in front. Not while
+  // typing: a longer foreign number passes through 10 digits on its way.
+  function fixPhoneDone(v) {
+    var s = fixPhone(v);
+    if (/^\+[\d\s\-.()\[\]\/]*$/.test(s) && /^5\d{9}$/.test(s.replace(/\D/g, ''))) s = '+90 ' + s.slice(1).replace(/^[\s\-.()\[\]\/]+/, '');
+    return s;
+  }
+  // What is saved on the request and the profile: "+" and digits only, the digits the field shows.
+  // { value: '' } = not usable; empty = nothing but the country code was written.
+  // In step with Order's nip_tel_duzelt: 8 to 15 digits; a number starting with 90 is a whole
+  // Turkish one (12 digits; after the code 2–4 landline or 5 mobile, a subset of what Order takes,
+  // so 07911… from abroad does not pass as +90 7911…); a country code written twice, or the area 0
+  // after a foreign code, is dropped the way Order drops it.
+  function readPhone(v) {
+    var s = fixPhoneDone(v).replace(/[\s\-.()\[\]\/]/g, '');
+    if (!/^\+\d*$/.test(s)) return { value: '', empty: false };
+    var d = s.slice(1);
+    if (d === '' || d === '90') return { value: '', empty: true };
+    d = d.replace(/^90(90[1-9]\d{9})$/, '$1').replace(/^(44|49|33|31|32|41|43|46|47|48|61|380)0+/, '$1');
+    var ok = /^[1-9]\d{7,14}$/.test(d) && (d.slice(0, 2) !== '90' || /^90[2-5]\d{9}$/.test(d));
+    return { value: ok ? '+' + d : '', empty: false };
+  }
+  // Applies the correction to the field (done: the number as it stands once written). The caret keeps
+  // its distance from the end, so typing in the middle of the number is not disturbed; what was typed
+  // in front of the "+" keeps the caret right after it.
+  function tidyPhone(done) {
+    if (!phoneIn) return;
+    var old = phoneIn.value, v = done ? fixPhoneDone(old) : fixPhone(old);
+    if (v === old) return;
+    var back = null;
+    try { if (document.activeElement === phoneIn) back = old.length - phoneIn.selectionEnd; } catch (e) {}
+    var t = old.replace(/^\s+/, ''), f = t.indexOf('+');
+    if (back != null && f > 0 && old.length - back <= old.length - t.length + f) back = ONLY_CODE.test(t.slice(f)) ? 0 : t.length - f - 1;
+    phoneIn.value = v;
+    if (back != null && back >= 0) { var at = Math.max(1, v.length - back); try { phoneIn.setSelectionRange(at, at); } catch (e) {} }
+  }
+  // The caret never stands in front of the "+"; in a field holding only the code it stays after the code.
+  // force (focus): with only the code in the field, a selected code is not left to be typed over.
+  function keepCaret(force) {
+    if (!phoneIn || document.activeElement !== phoneIn) return;
+    var v = phoneIn.value, a, b;
+    try { a = phoneIn.selectionStart; b = phoneIn.selectionEnd; } catch (e) { return; }
+    if (v.charAt(0) !== '+' || a == null || (a !== b && !force)) return;
+    var to = ONLY_CODE.test(v) ? v.length : (a === 0 && a === b ? 1 : -1);
+    if (to >= 0 && (to !== a || to !== b)) { try { phoneIn.setSelectionRange(to, to); } catch (e) {} }
+  }
 
   // Entry from Order. undefined = could not read, null = free, number = TL per person.
   function entryFee(id) {
@@ -161,64 +371,292 @@
     render(false);
   }
 
+  // The member: sign-in e-mail for the ticket, profile name and phone for the door.
+  // Never rejects for a profile that can't be read (ok stays false). Resolves null when signed out.
+  function readProfile(sb, user) {
+    var m = { uid: user.id, email: user.email || '', name: '', phone: '', ok: false };
+    var keep = function () { return m; };
+    try {
+      return sb.from('profiles').select('name,display_name,phone').eq('id', m.uid).single().then(function (x) {
+        if (x && x.data && !x.error) { m.ok = true; m.name = x.data.display_name || x.data.name || ''; m.phone = String(x.data.phone || '').trim(); }
+        return m;
+      }, keep);
+    } catch (e) { return Promise.resolve(m); }
+  }
+  function readMember(sb, early) {
+    return sb.auth.getSession().then(function (r) {
+      var s = r && r.data && r.data.session;
+      if (!s || !s.user) return null;
+      if (early) early(s.user);   // the sign-in e-mail does not wait for the profile
+      return readProfile(sb, s.user);
+    });
+  }
+  function showPhone(on, uid) {
+    if (!phoneBox) return;
+    phoneBox.hidden = !on;
+    if (!on || !phoneIn || phoneTouched || !readPhone(phoneIn.value).empty) return;
+    // starts with the country code; the number typed earlier in this visit is offered again to the same member
+    phoneIn.value = (uid && lastPhone && lastPhone.uid === uid) ? lastPhone.value : phonePrefix();
+  }
+  function fillEmail(v) { if (emailIn && !emailTouched && !emailIn.value && v) emailIn.value = v; }
+  function paintMember(m) {
+    member = m;
+    if (m) fillEmail(m.email);
+    if (m && m.ok && m.phone) { if (!phoneTouched) showPhone(false); }
+    else showPhone(true, m && m.uid);
+  }
+
   // Which event was clicked (capture: runs before the theme's own handler).
+  // While a save is running nothing here may change or close the form.
   document.addEventListener('click', function (e) {
     var t = e.target;
     if (!t || !t.closest) return;
+    if (saving) {
+      if (t.closest('[data-nip-reserve-open],[data-nip-reserve-close],[data-nip-reserve-scrim],[data-nip-reserve-minus],[data-nip-reserve-plus]')) { e.preventDefault(); e.stopImmediatePropagation(); }
+      return;
+    }
     var row = t.closest('[data-nip-reserve-open]');
-    if (row) ev = { id: row.getAttribute('data-ev-id'), name: row.getAttribute('data-ev-name') || '', date: row.getAttribute('data-ev-date') || '', membersOnly: row.getAttribute('data-ev-members') === '1', fee: undefined };
-    if (t.closest('[data-nip-reserve-minus]')) setCount(count - 1);
-    if (t.closest('[data-nip-reserve-plus]')) setCount(count + 1);
+    if (row) {
+      ev = { id: row.getAttribute('data-ev-id'), name: row.getAttribute('data-ev-name') || '', date: row.getAttribute('data-ev-date') || '', membersOnly: row.getAttribute('data-ev-members') === '1', fee: undefined };
+      opener = row;
+    }
+    if (t.closest('[data-nip-reserve-minus]')) { clearError(); setCount(count - 1); }
+    if (t.closest('[data-nip-reserve-plus]')) { clearError(); setCount(count + 1); }
+  }, true);
+  document.addEventListener('keydown', function (e) {
+    if (saving && (e.key === 'Escape' || e.key === 'Esc')) { e.preventDefault(); e.stopImmediatePropagation(); }
+  }, true);
+  // The theme re-enables the button when the box is ticked; not while a save is running.
+  document.addEventListener('change', function (e) {
+    var t = e.target;
+    if (!t || !t.matches || !t.matches('[data-nip-reserve-ack]')) return;
+    if (saving) { e.stopImmediatePropagation(); if (btn) btn.disabled = true; return; }
+    clearError();
   }, true);
   document.addEventListener('input', function (e) {
     var t = e.target;
-    if (!t || !t.getAttribute || !t.hasAttribute('data-rsvp-guest')) return;
+    if (!t || !t.getAttribute || !t.closest || !t.closest('[data-nip-reserve-form]')) return;
+    clearError();
+    if (t === emailIn) { emailTouched = true; t.removeAttribute('aria-invalid'); return; }
+    if (t === phoneIn) { phoneTouched = true; t.removeAttribute('aria-invalid'); if (!e.isComposing) tidyPhone(); return; }
+    if (!t.hasAttribute('data-rsvp-guest')) return;
     var g = guests[Number(t.getAttribute('data-rsvp-guest'))];
     if (g) g[t.getAttribute('data-rsvp-part')] = t.value;
     if (t.getAttribute('aria-invalid') === 'true' && t.value.trim()) t.removeAttribute('aria-invalid');
   });
+  if (phoneIn) {
+    // leaving the field: the same correction, for values that arrived without typing (autofill),
+    // and a Turkish mobile written without a code gets +90
+    var done = function () { tidyPhone(true); };
+    phoneIn.addEventListener('blur', done);
+    phoneIn.addEventListener('change', done);
+    // keyboard focus selects the whole field and the next key would wipe the country code:
+    // with nothing but the code in it, the caret goes after the code
+    phoneIn.addEventListener('focus', function () { setTimeout(function () { keepCaret(true); }, 0); });
+    // Home, arrows, a click or tap at the left edge: the caret goes back behind the "+"
+    var caret = function () { keepCaret(false); };
+    phoneIn.addEventListener('click', caret);
+    phoneIn.addEventListener('mouseup', caret);
+    phoneIn.addEventListener('keyup', caret);
+    document.addEventListener('selectionchange', caret);
+  }
 
-  // Drawer opened: party back to 1, entry read from Order.
-  new MutationObserver(function () {
-    if (drawer.getAttribute('data-open') !== '1') return;
+  // Drawer opened: party back to 1, profile read, entry read from Order, focus moved in.
+  function onOpen() {
+    var seq = ++openSeq;
     var mine = ev;
     guests = [];
     setCount(1);
-    if (!mine) return;
-    entryFee(mine.id).then(function (fee) { if (ev !== mine) return; mine.fee = fee; setText('[data-nip-reserve-cost]', entryText()); });
-  }).observe(drawer, { attributes: true, attributeFilter: ['data-open'] });
+    clearError();
+    if (btn) btn.textContent = LABEL;
+    if (emailIn) emailIn.removeAttribute('aria-invalid');
+    if (phoneIn) phoneIn.removeAttribute('aria-invalid');
+    emailTouched = false;
+    phoneTouched = false;
+    // phone field as the last read left it, straight away; the fresh read below decides
+    // (nothing is prefilled from memory before the session is known)
+    showPhone(!!member && !(member.ok && member.phone));
+    var sb = window.getSB ? window.getSB() : null;
+    if (!sb) paintMember(null);
+    else {
+      var late = function (m) { if (seq === openSeq) paintMember(m || null); };
+      try { readMember(sb, function (u) { if (seq === openSeq) fillEmail(u.email); }).then(late, function () { late(null); }); } catch (e) { late(null); }
+    }
+    if (mine) entryFee(mine.id).then(function (fee) { if (ev !== mine) return; mine.fee = fee; setText('[data-nip-reserve-cost]', entryText()); });
+    // after the shared trap has noted the opener, and never onto a field (no keyboard pop-up on phones)
+    setTimeout(function () {
+      if (seq !== openSeq || !isOpen() || drawer.contains(document.activeElement)) return;
+      focusEl(drawer.querySelector('[data-nip-reserve-close]'));
+    }, 60);
+  }
+  // Drawer closed: focus back to the event row it was opened from.
+  function onClose() {
+    openSeq++;
+    var row = opener, id = ev && ev.id;
+    setTimeout(function () {
+      if (isOpen()) return;
+      var a = document.activeElement;
+      if (a && a !== document.body && a !== document.documentElement && !drawer.contains(a)) return;
+      if (!row || !document.contains(row)) {
+        row = null;
+        var rows = document.querySelectorAll('[data-nip-reserve-open]');
+        for (var i = 0; i < rows.length && !row; i++) if (id && rows[i].getAttribute('data-ev-id') === id) row = rows[i];
+      }
+      focusEl(row);
+    }, 0);
+  }
+  function syncOpen() {
+    if (saving) return;
+    var now = isOpen();
+    if (now) { wasOpen = true; onOpen(); }
+    else if (wasOpen) { wasOpen = false; onClose(); }
+  }
+  new MutationObserver(syncOpen).observe(drawer, { attributes: true, attributeFilter: ['data-open'] });
+
+  function missingColumn(e) {
+    var code = String((e && e.code) || '');
+    var msg = String((e && e.message) || '') + ' ' + String((e && e.details) || '');
+    if (code === 'PGRST204' || code === '42703') return true;
+    return /column/i.test(msg) && /\b(email|lang)\b/i.test(msg);
+  }
 
   // The member's request (where the site always wrote it); the Order bridge carries it.
-  function createRsvp(names, notes) {
+  // Works only from the copy taken at submit. Resolves one of:
+  //   { fail: 'net' | 'auth' | 'phone' }   nothing saved
+  //   { dup: code }                        the member already has a request for this night
+  //   { res, code, mailTo }                the insert answer (res.error set when it failed)
+  function save(snap) {
     var sb = window.getSB ? window.getSB() : null;
-    if (!sb) return Promise.resolve({ error: { message: 'Could not connect. Try again in a moment.' } });
+    if (!sb) return Promise.resolve({ fail: 'net' });
     return sb.auth.getSession().then(function (r) {
       var session = r && r.data && r.data.session;
-      if (!session) return { error: { message: 'Sign in required' } };
-      var evRow = {}, prof = {};
-      return Promise.all([
-        sb.from('events').select('id,name,date,time').eq('id', ev.id).single().then(function (x) { evRow = (x && x.data) || {}; }, function () {}),
-        sb.from('profiles').select('name,display_name,phone').eq('id', session.user.id).single().then(function (x) { prof = (x && x.data) || {}; }, function () {}),
-      ]).then(function () {
-        var abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', kod = '';
-        for (var i = 0; i < 8; i++) kod += abc[Math.floor(Math.random() * abc.length)];
-        return sb.from('reservations').insert({
-          qr_id: 'NIP-' + kod,
-          event_id: ev.id,
-          event_name: evRow.name || ev.name || null,
-          event_date: evRow.date || null,
-          event_time: evRow.time || '',
-          name: prof.display_name || prof.name || (session.user && session.user.email) || 'Member',
-          phone: prof.phone || null,
-          guest_count: count,
-          guest_names: names,
-          note: notes || null,
-          status: 'pending',
-          rules_accepted: true,
-          profile_id: session.user.id,
-        }).select('id,qr_id,status').single();
+      if (!session || !session.user) return { fail: 'auth' };
+      var uid = session.user.id;
+      if (snap.phone) lastPhone = { uid: uid, value: snap.phone };
+      var known = (member && member.ok && member.uid === uid) ? Promise.resolve(member) : readProfile(sb, session.user);
+      return known.then(function (m) {
+        member = m;
+        var phone = snap.phone || (m.ok ? m.phone : '');
+        if (!phone) return { fail: 'phone' };
+        var evRow = {};
+        var insert = function (row) { return sb.from('reservations').insert(row).select('id,qr_id,status').single(); };
+        // the member's own pending / approved request for this night: the row, null = none, undefined = lookup failed
+        var own = function () {
+          return sb.from('reservations').select('id,qr_id,status').eq('profile_id', uid).eq('event_id', snap.id)
+            .in('status', ['pending', 'approved']).order('created_at', { ascending: false }).limit(1)
+            .then(function (x) {
+              if (!x || x.error) return undefined;
+              return (Array.isArray(x.data) ? x.data[0] : x.data) || null;
+            }, function () { return undefined; });
+        };
+        var key = uid + '|' + snap.id;
+        return sb.from('events').select('id,name,date,time').eq('id', snap.id).single()
+          .then(function (x) { if (x && x.data && x.data.id === snap.id) evRow = x.data; }, function () {})
+          .then(own)   // already reserved? (a failed lookup does not block the request)
+          .then(function (had) {
+            if (had) return { dup: had.qr_id || '' };
+            if (snap.dead) return { fail: 'net' };
+            // One code per member and night for this visit: a retry after an attempt that was given up
+            // sends the same code, and the unique code stops a second request if that attempt landed.
+            if (!codes[key]) {
+              var abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', kod = '';
+              for (var i = 0; i < 8; i++) kod += abc[Math.floor(Math.random() * abc.length)];
+              codes[key] = 'NIP-' + kod;
+            }
+            var row = {
+              qr_id: codes[key],
+              event_id: snap.id,
+              event_name: evRow.name || snap.name || null,
+              event_date: evRow.date || null,
+              event_time: evRow.time || '',
+              name: m.name || session.user.email || 'Member',
+              phone: phone,
+              guest_count: snap.count,
+              guest_names: snap.names,
+              note: snap.note || null,
+              status: 'pending',
+              rules_accepted: true,
+              profile_id: uid,
+              email: snap.email,
+              lang: snap.lang
+            };
+            var mailSaved = true;
+            return insert(row).then(function (res) {
+              if (!res || !res.error || !missingColumn(res.error) || snap.dead) return res;
+              // the e-mail / language columns are not in the database yet: save the request without them
+              console.warn('[NIP] RSVP saved without e-mail and language', res.error);
+              mailSaved = false;
+              var slim = {};
+              for (var k in row) if (Object.prototype.hasOwnProperty.call(row, k) && k !== 'email' && k !== 'lang') slim[k] = row[k];
+              return insert(slim);
+            }).then(function (res) {
+              if (res && res.error && String(res.error.code || '') === '23505' && !snap.dead) {
+                // the code is taken: by an earlier attempt of this member that landed after all, if the lookup finds it
+                return own().then(function (had) {
+                  if (had) return { dup: had.qr_id || '' };
+                  if (had === null) delete codes[key];   // not this member's live request: the next attempt gets a new code
+                  return { res: res, code: row.qr_id, mailTo: '' };
+                });
+              }
+              if (res && !res.error && snap.phone) {
+                // keep the typed phone on the member profile (best effort)
+                try {
+                  sb.from('profiles').update({ phone: snap.phone }).eq('id', uid).then(function (u) {
+                    if (u && u.error) console.warn('[NIP] phone not saved to profile', u.error);
+                    else if (member && member.uid === uid) member.phone = snap.phone;
+                  }, function () {});
+                } catch (e) {}
+              }
+              // without the e-mail column the ticket goes to the membership address
+              var same = snap.email === normEmail(session.user.email);
+              return { res: res, code: row.qr_id, mailTo: (mailSaved || same) ? snap.email : '' };
+            });
+          });
       });
     });
+  }
+
+  // Plain words for the member; the raw error only goes to the console.
+  function plain(out) {
+    var e = (out.res && out.res.error) || out.raw || {};
+    var code = String(e.code || ''), msg = String(e.message || e || '');
+    if (out.fail === 'auth' || code === 'PGRST301' || /\bjwt\b/i.test(msg)) return TEXT.auth;
+    if (code === '42501' || /row-level security|permission denied/i.test(msg)) return TEXT.denied;
+    if (out.fail === 'net' || navigator.onLine === false || (out.res && out.res.status === 0) ||
+      /failed to fetch|load failed|networkerror|network request failed|fetch failed|timed out|timeout|abort/i.test(msg)) return TEXT.net;
+    return TEXT.other;
+  }
+  function lock(on) {
+    saving = on;
+    if (ack) ack.disabled = on;
+    if (btn) { btn.textContent = on ? 'Saving…' : LABEL; btn.disabled = on || !(ack && ack.checked); }
+    if (on) drawer.setAttribute('aria-busy', 'true'); else drawer.removeAttribute('aria-busy');
+  }
+  function finish(snap, out) {
+    if (snap.done) return;
+    snap.done = true;
+    clearTimeout(snap.timer);
+    lock(false);
+    var open = isOpen();
+    if (open !== wasOpen) syncOpen();   // closed behind our back while saving
+    if (out.fail === 'phone') { showPhone(true); showError(TEXT.needPhone); if (open && phoneIn) phoneIn.focus(); return; }
+    if (out.dup !== undefined) { showError('You already have an RSVP for this night' + (out.dup ? ' — code ' + out.dup : '') + '.'); return; }
+    if (out.fail || !out.res || out.res.error) {
+      console.warn('[NIP] RSVP not saved', (out.res && out.res.error) || out.raw || out.fail);
+      showError(plain(out));
+      return;
+    }
+    if (!open || ev !== snap.ev) return;   // never paint a confirmation into another night
+    var fs = q('[data-nip-reserve-formstate]'); if (fs) fs.hidden = true;
+    var ds = q('[data-nip-reserve-donestate]'); if (ds) ds.hidden = false;
+    setText('[data-nip-reserve-title]', "You're on the list.");
+    setText('[data-nip-reserve-code]', (out.res.data && out.res.data.qr_id) || out.code || 'NIP');
+    setText('[data-nip-reserve-donename]', snap.name);
+    setText('[data-nip-reserve-donewhen]', snap.date);
+    setText('[data-nip-reserve-donemember]', snap.memberText);
+    setText('[data-nip-reserve-donecount]', String(snap.count));
+    setText('[data-nip-reserve-donemail]', out.mailTo || 'the e-mail address on your membership');
+    focusEl(q('[data-nip-reserve-title]'));
   }
 
   // Submit: runs instead of the theme's old handler (capture + stop).
@@ -227,36 +665,51 @@
     if (!form || !form.matches || !form.matches('[data-nip-reserve-form]')) return;
     e.preventDefault();
     e.stopImmediatePropagation();
-    if (!ev) return;
-    var err = q('[data-nip-reserve-error]'); if (err) err.hidden = true;
-    var btn = q('[data-nip-reserve-submit]'), lbl = btn ? btn.textContent : '';
+    if (saving || !ev) return;
+    clearError();
+    if (!ack || !ack.checked) { showError(TEXT.ack); if (ack) ack.focus(); return; }
+    var bad = null, msg = '';
     var list = guests.slice(0, count - 1);
     var missing = list.some(function (g) { return !String(g.first || '').trim() || !String(g.last || '').trim(); });
     if (list.length !== count - 1 || missing) {
       render(true);
-      if (err) { err.textContent = 'Add the first and last name of everyone coming with you.'; err.hidden = false; }
-      var first = q('[data-nip-reserve-guestlist] [aria-invalid="true"]'); if (first) first.focus();
-      return;
+      bad = q('[data-nip-reserve-guestlist] [aria-invalid="true"]');
+      msg = TEXT.names;
     }
+    var email = normEmail(emailIn ? emailIn.value : '');
+    if (!validEmail(email)) {
+      if (emailIn) emailIn.setAttribute('aria-invalid', 'true');
+      if (!msg) { bad = emailIn; msg = TEXT.email; }
+    }
+    var typed = '';
+    if (phoneBox && !phoneBox.hidden) {
+      tidyPhone(true);   // the field shows what is saved (Enter submits without leaving it)
+      var ph = readPhone(phoneIn ? phoneIn.value : '');
+      typed = ph.value;
+      if (!typed) {
+        if (phoneIn) phoneIn.setAttribute('aria-invalid', 'true');
+        if (!msg) { bad = phoneIn; msg = ph.empty ? TEXT.needPhone : TEXT.phone; }
+      }
+    }
+    if (msg) { showError(msg); if (bad) bad.focus(); return; }
+    // the copy that gets saved and confirmed, whatever happens on the page meanwhile
     var clean = function (v) { return String(v || '').replace(/[\s,]+/g, ' ').trim(); };
-    var names = list.map(function (g) { return (clean(g.first) + ' ' + clean(g.last)).trim(); });
     var nt = form.querySelector('textarea[name="notes"]');
-    var notes = nt ? String(nt.value || '').trim().slice(0, 300) : '';
-    if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
-    var done = function (res) {
-      if (btn) { btn.disabled = false; btn.textContent = lbl; }
-      if (!res || res.error) { if (err) { err.textContent = (res && res.error && res.error.message) || 'Could not save your RSVP.'; err.hidden = false; } return; }
-      var fs = q('[data-nip-reserve-formstate]'); if (fs) fs.hidden = true;
-      var ds = q('[data-nip-reserve-donestate]'); if (ds) ds.hidden = false;
-      setText('[data-nip-reserve-title]', "You're on the list.");
-      setText('[data-nip-reserve-code]', (res.data && res.data.qr_id) || 'NIP');
-      setText('[data-nip-reserve-donename]', ev.name || '');
-      setText('[data-nip-reserve-donewhen]', ev.date || '');
-      var m = q('[data-nip-name-full]');
-      setText('[data-nip-reserve-donemember]', m ? m.textContent : 'Member');
-      setText('[data-nip-reserve-donecount]', String(count));
+    var who = q('[data-nip-name-full]');
+    var snap = {
+      ev: ev, id: ev.id, name: ev.name || '', date: ev.date || '',
+      count: count,
+      names: list.map(function (g) { return (clean(g.first) + ' ' + clean(g.last)).trim(); }),
+      email: email, lang: pageLang(), phone: typed,
+      note: nt ? String(nt.value || '').trim().slice(0, 300) : '',
+      memberText: who ? who.textContent : 'Member',
+      dead: false, done: false, timer: null
     };
-    createRsvp(names, notes).then(done, function () { done({ error: { message: 'Could not save your RSVP. Check your connection and try again.' } }); });
+    lock(true);
+    snap.timer = setTimeout(function () { snap.dead = true; finish(snap, { fail: 'net', raw: 'timed out' }); }, SAVE_TIMEOUT);
+    var p;
+    try { p = save(snap); } catch (x) { p = Promise.reject(x); }
+    p.then(function (out) { finish(snap, out || { fail: 'other' }); }, function (x) { finish(snap, { fail: 'other', raw: x }); });
   }, true);
 })();
 </script>
