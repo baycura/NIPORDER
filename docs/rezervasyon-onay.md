@@ -39,8 +39,9 @@ depo `baycura/NOTINPARIS`) ve **Order** (bu depo). Order paneli RESERVE'e
    yanıt gelmezse kayıt `cevap-yok` olur; panel "gönderilemedi" der.
    Onaydan sonra panel 4 ve 12 saniyede sonucu okur; e-posta gitmediyse
    uyarır ve "Onaylı" süzgecine geçer (WhatsApp düğmesi orada).
-   03.12.2026: e-postada QR kod var; siteden yazan misafir de e-posta alır
-   (aşağıda "Siteden rezervasyon: bilet e-postası ve QR").
+   03.12.2026: e-postada QR kod ve hemen altında etkinliğin koşulları var;
+   siteden yazan misafir de e-posta alır (aşağıda "Siteden rezervasyon: bilet
+   e-postası ve QR").
 2. **WhatsApp (tek dokunuş).** Onaylı kartta "WhatsApp'tan haber ver": hazır
    mesajla açılır (etkinlik, tarih, isim, kişi, kod). E-postası olmayan misafir
    için tek yol budur; kart bunu söyler.
@@ -175,6 +176,44 @@ birlikte `email` ve `lang` (`tr` / `en` / `ru`) yazar.
   yap" cümlesi "Hesabın varsa..." diye başlar. Düğmeler aynı (site talebi:
   "Biletini aç" → rezervasyon sitesi; menü talebi: "Rezervasyonunu aç").
 
+**Koşullar QR'ın hemen altında** (`rez-bildirim`)
+
+Sahip (03.12.2026 akşam): "Az önce kabul ettikleri koşullar onayın / QR'ın
+hemen altında yazsın. 'Rezervasyonumuz vardı' diye itiraz edene aşağı kaydırıp
+kuralları okumasını söyleriz."
+
+- Ne görünür: bilet kutusunda QR ve kodun hemen altında, kesik çizgiyle
+  ayrılmış bölüm: başlık ve etkinliğin kuralları madde madde. Araya hiçbir şey
+  girmez: "Kapıda bu QR kodunu göster..." cümlesi QR'ın üstüne, düğme ve küçük
+  notlar kutunun altına geçer. QR üretilemediyse kutu görselsizdir (cümle,
+  kod, koşullar).
+- Başlık rezervasyondaki kabul kaydına göre (`reservations.rules_accepted`):
+  kabul edildiyse "Rezervasyon yaparken kabul ettiğin koşullar" / "The
+  conditions you accepted when you reserved" / "Условия, которые вы приняли
+  при бронировании"; kayıt yoksa "Etkinlik koşulları" / "Event conditions" /
+  "Условия посещения".
+- Metnin kaynağı: Order veritabanında etkinliğin kendi kuralları
+  (`events.rules`; panelde etkinlik formundaki "KURALLAR" alanı). Fonksiyon
+  her çağrıda iki sorgu yapar (kayıt başına değil): `reservations` (`id,
+  event_id, rules_accepted`), sonra `events` (`id, rules, rules_en,
+  rules_ru`).
+- Metin e-posta **gönderilirken** okunur, saklanmaz. Panelde etkinliğin
+  kuralları değişirse sonraki e-postalar yeni metni taşır; gitmiş e-posta
+  değişmez. Talep ile onay arasında kural değiştirilirse e-posta yeni metni
+  "kabul ettiğin koşullar" başlığıyla gösterir: talep anındaki metnin kopyası
+  tutulmuyor.
+- Maddeler site formundaki ("Before you reserve") gibi ayrılır: satır sonu,
+  `;` ya da `•`; boş satır atılır, boşluk dizileri teke iner. Metindeki HTML
+  zararsız yazılır. Sınır: en çok 20 madde, toplam 4000 karakter (sınırı aşan
+  madde "…" ile kesilir, sonrakiler yazılmaz).
+- Şimdilik yalnız Türkçe: bugün bütün etkinliklerde `rules_en` / `rules_ru`
+  boş. İngilizce ve Rusça e-postada başlık o dilde, maddeler Türkçe çıkar.
+  Çeviri panelde "KURALLAR — İNGİLİZCE / RUSÇA" alanına girildiği anda o
+  dildeki e-postalar çeviriyi kullanır; kod değişmez.
+- Sorgu hatasında, rezervasyon ya da etkinlik satırı bulunamazsa, kural
+  boşsa e-posta bölümsüz, eski haliyle gider; bildirim durumu etkilenmez.
+  E-posta anahtarı yokken ya da gönderilecek adres yokken sorgu yapılmaz.
+
 **Gönderen: bonjour@notinparis.me**
 
 - `rez-bildirim` gönderen olarak `bonjour@notinparis.me` ister, yanıt adresi
@@ -205,14 +244,21 @@ denenir, etkinlik günü geçene kadar).
 **KVKK:** yeni veri türü ya da amaç yok. E-posta (kimlik ve iletişim),
 "rezervasyon durumunun e-posta ile bildirilmesi" amacı (uygulamadan ya da
 siteden) ve e-posta altyapısı sağlayıcısı 2026-12-02 sürümünde yazılı; sürüm
-değişmedi. QR'da yalnız rezervasyon kodu vardır.
+değişmedi. QR'da yalnız rezervasyon kodu vardır. E-postadaki koşullar
+etkinliğin herkese açık kural metnidir (kişisel veri değil); kabul kaydı
+(`rules_accepted`) zaten rezervasyonda duruyor, yalnız başlığı seçer.
 
 **Deneme** (yerelde; canlıya dokunulmadı): QR `jsqr` ile aynı koda çözülüyor
 (12 ve 40 karakter; e-postanın 420 px ekran görüntüsünden de), PNG imzası ve
 CRC doğru; e-posta üç dilde, ad / etkinlikteki HTML zararsız yazılıyor; gönderen
 seçimi (tercih var / yok / `MAIL_FROM` / anahtar yok); `GET ?qr=`, 400, 405,
 401; fonksiyon gerçek Deno 2.9'da çalıştı. Göç, canlı tanımların kopyası
-üzerinde yerel Postgres'te iki kez çalıştırıldı.
+üzerinde yerel Postgres'te iki kez çalıştırıldı. Koşullar: canlıdaki 7
+madde QR'ın hemen altında (HTML sırası ve 420 px ekran görüntüsü, üç dil);
+kural yokken e-posta önceki sürümle bayt bayt aynı; kuraldaki HTML zararsız;
+`en` / `ru` çeviri boşken Türkçe, doluyken kendi metni; sorgu hatasında
+e-posta yine gidiyor; 20 madde / 4000 karakter sınırı; gerçek Deno'da gerçek
+`supabase-js` ile çağrı başına iki sorgu.
 
 **Dağıtım (bekliyor):** RESERVE göçü; `rez-bildirim` yeniden dağıtımı
 (`qr.ts` ile, `verify_jwt=false`); sonra site formu.
