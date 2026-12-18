@@ -4,7 +4,7 @@ import { baslikStil } from "../../theme/panel.js";
 import { supabase } from "../../lib/supabase.js";
 import { reserveIstemci, reserveOturumAl, reserveCikis, RESERVATION_URL } from "../../lib/reserve.js";
 import { rezYerelOku } from "../../lib/rezKaynak.js";
-import { rezervasyonYerel, MARKA, ozellik } from "../../lib/profil.js";
+import { rezervasyonYerel, MARKA, ozellik, PROFIL } from "../../lib/profil.js";
 import { personelHata } from "../../lib/errorText.js";
 import { useAuth } from "../../contexts/AuthContext.jsx";
 import Ikon from "../../components/Ikon.jsx";
@@ -906,7 +906,7 @@ function Rezervasyonlar({ uyar }) {
 const bosEtkinlik = {
   name: "", genre: "", subtitle: "", date: "", time: "22:00", time_end: "04:00",
   warmup_name: "", warmup_start: "22:00", warmup_end: "00:00",
-  capacity: 100, access_type: "open", min_tier: "bronze", min_trust: 0,
+  capacity: PROFIL === "nip" ? 40 : 100, access_type: "open", min_tier: "bronze", min_trust: 0,
   rules: "", rules_en: "", rules_ru: "", note: "", color: "",
   giris: "ucretsiz", giris_ucreti: "", ucretliydi: false,
 };
@@ -959,7 +959,7 @@ function Etkinlikler({ uyar }) {
       name: e.name || "", genre: e.genre || "", subtitle: e.subtitle || "", date: e.date || "",
       time: e.time || "", time_end: e.time_end || "04:00",
       warmup_name: e.warmup_name || "", warmup_start: e.warmup_start || "22:00", warmup_end: e.warmup_end || "00:00",
-      capacity: e.capacity || 100, access_type: e.access_type || "open", min_tier: e.min_tier || "bronze",
+      capacity: e.capacity ?? bosEtkinlik.capacity, access_type: e.access_type || "open", min_tier: e.min_tier || "bronze",
       min_trust: e.min_trust || 0, rules: e.rules || "", rules_en: e.rules_en || "", rules_ru: e.rules_ru || "",
       note: e.note || "", color: e.color || "",
       giris: girisTuru(e), giris_ucreti: Number(e.giris_ucreti) > 0 ? String(e.giris_ucreti) : "",
