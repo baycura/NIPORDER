@@ -571,11 +571,25 @@ export default function CustomerMenu() {
     const d = String((navigator.languages && navigator.languages[0]) || navigator.language || "").toLowerCase();
     return d.startsWith("tr") ? "tr" : d.startsWith("ru") ? "ru" : "en";
   };
-  const [lang, setLang] = useState(() => {
-    try { return localStorage.getItem("nip_lang") || telefonDili(); } catch (e) { return telefonDili(); }
+  // Mağazadan gelen dil yalnızca bu rezervasyon bağlantısı için geçerli.
+  // Menü tercihini ancak kullanıcı dili elle değiştirdiğinde kaydet.
+  const linkDil = (searchParams.get("etkinlik") || searchParams.get("rez"))
+    ? (searchParams.get("lang") || "").toLowerCase().split(/[-_]/)[0] : "";
+  const [tercihDili, setTercihDili] = useState(() => {
+    try {
+      const dil = localStorage.getItem("nip_lang");
+      if (["tr", "en", "ru"].includes(dil)) return dil;
+    } catch (e) {}
+    return telefonDili();
   });
+  const [manuelDilParam, setManuelDilParam] = useState(null);
+  const lang = manuelDilParam !== searchParams && ["tr", "en", "ru"].includes(linkDil) ? linkDil : tercihDili;
   const t = T[lang] || T.tr;
-  const setLanguage = (l) => { setLang(l); try { localStorage.setItem("nip_lang", l); } catch (e) {} };
+  const setLanguage = (l) => {
+    setManuelDilParam(searchParams);
+    setTercihDili(l);
+    try { localStorage.setItem("nip_lang", l); } catch (e) {}
+  };
 
   const [table, setTable] = useState(null);
   const [categories, setCategories] = useState([]);
