@@ -1,9 +1,5 @@
 {
   "rewrites": [
-    {
-      "source": "/(.*)",
-      "destination": "/"
-    }
-  ],
-  "buildCommand": "npm run build && npm install --ignore-scripts --no-save --prefix .check-deps @sparticuz/chromium@131.0.1 && node check.mjs"
+    { "source": "/(.*)", "destination": "/" }
+  ]
 }

@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import {chromium} from "playwright";
 import {createRequire} from "node:module";
 const require=createRequire(import.meta.url);
-const binary=require("./.check-deps/node_modules/@sparticuz/chromium");
+
 const adapter=path.resolve("check-fixture.js");
 const result=await build({
   configFile:false, mode:"test", logLevel:"error",
@@ -18,12 +18,12 @@ const result=await build({
 const files=result.output;
 const script=files.find(f=>f.type==="chunk"&&f.isEntry).code;
 const css=files.filter(f=>f.fileName.endsWith(".css")).map(f=>f.source).join("\n");
-const browser=await chromium.launch({args:binary.args,executablePath:await binary.executablePath(),headless:true});
+const browser=await chromium.launch({headless:true});
 try {
   const page=await browser.newPage({viewport:{width:360,height:780},locale:"tr-TR",timezoneId:"Europe/Istanbul"});
   page.setDefaultTimeout(7000);
   const exceptions=[];
-  page.on("pageerror",e=>exceptions.push(e.message));
+  page.on("pageerror",e=>{console.error(e.message.slice(0,160));exceptions.push(e.message)});
   await page.route("**/*",route=>{
     const u=new URL(route.request().url());
     if(u.hostname!=="test.invalid")return route.abort();
@@ -31,8 +31,8 @@ try {
     if(u.pathname==="/style.css")return route.fulfill({contentType:"text/css",body:css});
     return route.fulfill({contentType:"text/html",body:'<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"></head><body><div id="root"></div><script type="module" src="/bundle.js"></script></body></html>'});
   });
-  const go=async p=>{await page.goto("https://test.invalid"+p);};
-  const show=sel=>page.locator(sel).first().waitFor({state:"visible"});
+  const go=async p=>{console.log(page.viewportSize(),p);await page.goto("https://test.invalid"+p);};
+  const show=async sel=>{try { await page.locator(sel).first().waitFor({state:"visible"}) }catch(err){console.error((await page.locator("body").innerText()).slice(0,400));throw err}};
   const fits=async()=>assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   const sizes=[[320,640],[390,844],[768,1024],[1024,768]];
   for(const [width,height] of sizes){

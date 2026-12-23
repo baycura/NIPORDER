@@ -1,0 +1,18 @@
+name: Staff UI smoke test
+on:
+  push:
+    branches: [codex/servis-responsive-qa-20261224]
+permissions:
+  contents: read
+jobs:
+  mobile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: npm ci
+      - run: npm run build
+      - run: npx --no-install playwright install --only-shell chromium
+      - run: node check.mjs
