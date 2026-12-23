@@ -23,7 +23,7 @@ try {
   const page=await browser.newPage({viewport:{width:360,height:780},locale:"tr-TR",timezoneId:"Europe/Istanbul"});
   page.setDefaultTimeout(7000);
   const exceptions=[];
-  page.on("console",msg=>{if(msg.type()==="error") console.log("client",msg.text().slice(0,100))});
+  page.on("console",msg=>{if(msg.type()==="error" && !/net::ERR_FAILED|offline.invalid/.test(msg.text())) console.log("client",msg.text().slice(0,100))});
   page.on("pageerror",e=>{console.error(e.message.slice(0,160));exceptions.push(e.message)});
   await page.route("**/*",route=>{
     const u=new URL(route.request().url());
@@ -83,13 +83,20 @@ try {
     assert.equal(await page.locator("select").first().inputValue(),"test-2");await fits();
     await go("/cash-count?mode=closing");
     await page.getByText(/görev hâlâ açık/).first().waitFor({state:"visible"});
-    await page.getByText("Kapanış sayımı",{exact:true}).first().waitFor({state:"visible"});await fits();
+    await page.getByRole("heading",{name:"Kasa kapanışı",exact:true}).first().waitFor({state:"visible"});await fits();
     await go("/expenses?new=1");
     await page.getByText(/Kendi cebimden/).first().waitFor({state:"visible"});
+    assert.equal(await page.getByText(/İşletme hesabı/).count()>=1,true);
     await fits();
     await go("/tasks?adminTest=1");
     await page.getByRole("button",{name:/Görev ata/}).first().click();
     await page.getByLabel("Görev adı").waitFor({state:"visible"});
+    await page.getByLabel("Görev adı").fill("Test");await fits();
+    await go("/reports?adminTest=1");await show(".nip-r-card strong");
+    await page.locator(".nip-r-tabs button").nth(1).click();await show(".nip-r-card strong");
+    await page.locator(".nip-r-period button").nth(1).click();await show(".nip-r-card strong");
+    await page.getByRole("link",{name:/Ürünler ve fişler/}).click();await page.getByText("Test soda",{exact:true}).first().waitFor({state:"visible"});
+    await fits();
   }
   assert.deepEqual(exceptions,[]);
   console.log("PASS staff and admin screens, 320, 360, 390, 768, 1024");

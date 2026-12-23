@@ -16,3 +16,8 @@ jobs:
       - run: npm run build
       - run: npx --no-install playwright install --only-shell chromium
       - run: node check.mjs
+      - name: Generate a migration filename for the verified schema
+        run: |
+          version="$(npm view supabase dist-tags.latest)"
+          npx --yes "supabase@$version" migration new --help
+          npx --yes "supabase@$version" migration new service_today_tasks_expenses_reports
