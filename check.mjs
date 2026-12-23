@@ -1,0 +1,69 @@
+import {build} from "vite";
+import react from "@vitejs/plugin-react";
+import fs from "node:fs";
+import path from "node:path";
+import assert from "node:assert/strict";
+import {chromium} from "playwright";
+import {createRequire} from "node:module";
+const require=createRequire(import.meta.url);
+const binary=require("./.check-deps/node_modules/@sparticuz/chromium");
+const adapter=path.resolve("check-fixture.js");
+const result=await build({
+  configFile:false, mode:"test", logLevel:"error",
+  plugins:[{name:"test-adapter",enforce:"pre",resolveId(id){
+    return /\/(contexts\/AuthContext\.jsx|lib\/supabase\.js)$/.test(id)?adapter:null;
+  }},react()],
+  build:{write:false,minify:false,rollupOptions:{input:path.resolve("check-entry.jsx"),output:{inlineDynamicImports:true}}}
+});
+const files=result.output;
+const script=files.find(f=>f.type==="chunk"&&f.isEntry).code;
+const css=files.filter(f=>f.fileName.endsWith(".css")).map(f=>f.source).join("\n");
+const browser=await chromium.launch({args:binary.args,executablePath:await binary.executablePath(),headless:true});
+try {
+  const page=await browser.newPage({viewport:{width:360,height:780},locale:"tr-TR",timezoneId:"Europe/Istanbul"});
+  page.setDefaultTimeout(7000);
+  const exceptions=[];
+  page.on("pageerror",e=>exceptions.push(e.message));
+  await page.route("**/*",route=>{
+    const u=new URL(route.request().url());
+    if(u.hostname!=="test.invalid")return route.abort();
+    if(u.pathname==="/bundle.js")return route.fulfill({contentType:"text/javascript",body:script});
+    if(u.pathname==="/style.css")return route.fulfill({contentType:"text/css",body:css});
+    return route.fulfill({contentType:"text/html",body:'<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"></head><body><div id="root"></div><script type="module" src="/bundle.js"></script></body></html>'});
+  });
+  const go=async p=>{await page.goto("https://test.invalid"+p);};
+  const show=sel=>page.locator(sel).first().waitFor({state:"visible"});
+  const fits=async()=>assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+  const sizes=[[320,640],[390,844],[768,1024],[1024,768]];
+  for(const [width,height] of sizes){
+    await page.setViewportSize({width,height});
+    await go("/today");await show(".nip-roster");await show(".st-task");
+    await fits();
+    assert.equal(await page.locator(".st-task").count(),2);
+    assert((await page.locator(".st-task").first().innerText()).includes("Sana atandı"));
+    assert((await page.locator(".st-task").nth(1).boundingBox()).y < height-76);
+    assert((await page.locator(".nip-roster summary").boundingBox()).height<=58);
+    assert.equal(await page.locator("nav a").count(),3);
+    assert.equal(await page.locator("nav a[href='/reports']").count(),0);
+    await page.locator(".st-task").first().click();
+    await page.getByRole("button",{name:"Geri al",exact:true}).click();
+    await show(".st-more");
+    await page.locator(".nip-roster summary").click();
+    await show(".nip-week");
+    await go("/payment?order=ticket");await show(".op-onay");
+    await page.locator(".op-panel").getByRole("button",{name:"Hesaba yaz",exact:true}).click();
+    assert(await page.locator(".op-onay").isDisabled());
+    for(const btn of ["Hesaba yaz","Nakit","Kart"]){
+      await page.locator(".op-panel").getByRole("button",{name:btn,exact:true}).click();
+      const rect=await page.locator(".op-onay").boundingBox();
+      assert(rect.height>=40 && rect.y+rect.height<=height+1 && rect.y>=0);
+    }
+  }
+  await go("/reports");await show(".nip-sekmeler");
+  assert(new URL(page.url()).pathname==="/tables");
+  await go("/reports?adminTest=1");await show(".nip-r-card strong");
+  await page.locator(".nip-r-tabs button").nth(1).click();await show(".nip-r-card strong");
+  await page.locator(".nip-r-period button").nth(1).click();await show(".nip-r-card strong");
+  await fits();
+  assert.deepEqual(exceptions,[]);
+} finally { await browser.close() }
