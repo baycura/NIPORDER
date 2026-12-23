@@ -5,6 +5,8 @@ import { optionsText } from "../../lib/productOptions.js";
 import Ikon from "../../components/Ikon.jsx";
 import { KALEM_DURUM, buyuk } from "../../lib/durum.js";
 
+import { activeKitchenTickets, itemService, useKitchenAlarm } from "../../lib/kitchenService.js";
+
 const cv = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif";
 
 function playDing() {
@@ -40,7 +42,25 @@ export default function KitchenDisplayPage() {
     return () => clearInterval(z);
   }, []);
 
+  const loadSeq = useRef(0);
+  const [syncError, setSyncError] = useState(false);
+  useKitchenAlarm(tickets, loading, () => {
+    playDing();
+    setFlash(true);
+    setTimeout(() => setFlash(false), 1500);
+  });
+
   const load = async () => {
+    if (itemService) {
+      const seq = ++loadSeq.current;
+      try {
+        const next = await activeKitchenTickets(staffUser?.store_ids);
+        if (seq === loadSeq.current) { setTickets(next); setLoading(false); setSyncError(false); }
+      } catch {
+        if (seq === loadSeq.current) setSyncError(true);
+      }
+      return;
+    }
     const { data: orders } = await supabase
       .from("orders")
       .select("id, table_id, customer_name, created_at, status, note, origin_store_id, stores:origin_store_id(slug, name)")
@@ -82,7 +102,7 @@ export default function KitchenDisplayPage() {
     const ch = supabase
       .channel("kitchen-display")
       .on("postgres_changes", {event:"*", schema:"public", table:"order_items"}, (payload) => {
-        if (payload.eventType === "INSERT" && payload.new?.kitchen_status === "pending") {
+        if (!itemService && payload.eventType === "INSERT" && payload.new?.kitchen_status === "pending") {
           if (!knownItemIdsRef.current.has(payload.new.id)) {
             knownItemIdsRef.current.add(payload.new.id);
             playDing();
@@ -94,8 +114,9 @@ export default function KitchenDisplayPage() {
       })
       .on("postgres_changes", {event:"*", schema:"public", table:"orders"}, load)
       .subscribe();
-    return () => supabase.removeChannel(ch);
-  }, []);
+    const poller = itemService ? setInterval(load, 10000) : null;
+    return () => { loadSeq.current++; supabase.removeChannel(ch); clearInterval(poller); };
+  }, [staffUser?.store_ids?.join(",")]);
 
   useEffect(() => {
     tickets.forEach(t => t.items.forEach(it => knownItemIdsRef.current.add(it.id)));
@@ -116,6 +137,7 @@ export default function KitchenDisplayPage() {
     }
   };
 
+  if (loading && syncError) return <button onClick={load} style={{padding:16}}>Siparişler yüklenemedi · Tekrar dene</button>;
   if (loading) return (<div style={{fontFamily:cv,background:"#000",color:"#888",minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center"}}>Yükleniyor…</div>);
 
   return (
@@ -144,7 +166,8 @@ export default function KitchenDisplayPage() {
         <div style={{fontSize:14,color:"#888888"}}>{new Date().toLocaleTimeString("tr-TR",{hour:"2-digit",minute:"2-digit"})}</div>
       </div>
 
-      {tickets.length === 0 && <div style={{textAlign:"center",padding:80,color:"#888888",fontSize:20}}>Aktif sipariş yok</div>}
+      {syncError && <div role="alert" style={{color:"#f2be96",marginBottom:12}}>Bağlantı kesildi. Son liste gösteriliyor.</div>}
+      {!syncError && tickets.length === 0 && <div style={{textAlign:"center",padding:80,color:"#888888",fontSize:20}}>Aktif sipariş yok</div>}
 
       <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(280px,1fr))",gap:12}}>
         {tickets.map(t => {

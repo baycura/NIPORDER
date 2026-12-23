@@ -7,10 +7,13 @@ import Bildirim, { useSonListe } from "../../components/Bildirim.jsx";
 import KasaSayKarti from "../../components/KasaSayKarti.jsx";
 import { misafirHesapAc } from "../../lib/misafirHesap.js";
 import { tl, sure } from "../../lib/para.js";
+import { PROFIL } from "../../lib/profil.js";
+import { SERVIS_KALEMLERI, servisHesap, enSonOnce, aramaMetni } from "./servisHesap.js";
 import { personelHata } from "../../lib/errorText.js";
 
 const cv = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif";
 
+const nip = PROFIL === "nip";
 const AKTIF_DURUMLAR = ["open", "sent", "preparing", "ready"];
 
 const STATUS_LABEL = {
@@ -29,6 +32,7 @@ export default function OrdersPage() {
   const [orders, setOrders] = useState([]);
   const [tables, setTables] = useState([]);
   const [tableMap, setTableMap] = useState({});
+  const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("active");
   const [loading, setLoading] = useState(true);
   const [newModal, setNewModal] = useState(false);
@@ -46,18 +50,26 @@ export default function OrdersPage() {
   const [isaretlenen, setIsaretlenen] = useState([]);
 
   const firstLoad = useRef(true);
+  const yukleme = useRef(0);
+  const aktifFiltre = useRef(filter);
   const load = async () => {
+    if (filter !== aktifFiltre.current) return;
+    const no = ++yukleme.current;
     if (firstLoad.current) setLoading(true); // yoklamalarda "Yukleniyor" parlamasin
     let statuses;
     if (filter === "active") statuses = ["open","sent","preparing","ready"];
     else if (filter === "paid") statuses = ["paid","debt"];
     else statuses = ["open","sent","preparing","ready","paid","cancelled","debt"];
 
+    const istek = supabase.from("orders")
+      .select(`*, stores:origin_store_id(slug, name), ${SERVIS_KALEMLERI}`)
+      .in("origin_store_id", staffUser?.store_ids?.length ? staffUser.store_ids : ["00000000-0000-0000-0000-000000000000"])
+      .in("status", statuses).order("created_at", {ascending:false});
     const [{data: ords, error: e1}, {data: tabs, error: e2}] = await Promise.all([
-      supabase.from("orders").select("*, stores:origin_store_id(slug, name)").in("origin_store_id", staffUser?.store_ids?.length ? staffUser.store_ids : ["00000000-0000-0000-0000-000000000000"])
-        .in("status", statuses).order("created_at", {ascending:false}).limit(80),
+      nip && filter === "active" ? istek : istek.limit(80),
       supabase.from("cafe_tables").select("id, name, store_id, shared").order("sort_order"),
     ]);
+    if (no !== yukleme.current) return;
     // Baglanti koptuysa liste SILINMEZ: 15 sn'lik yoklama eskiden listeyi
     // bosaltip "Hiç sipariş yok" yaziyordu. Eski liste kalir, serit cikar.
     if (e1 || e2) {
@@ -70,30 +82,10 @@ export default function OrdersPage() {
     (tabs || []).forEach(t => { tMap[t.id] = t.name; });
     setTableMap(tMap);
     setTables(tabs || []);
-    setOrders(ords || []);
-    // Mutfak durumu: siparis basina bekleyen/hazir kalem sayilari (Hazir butonu icin)
-    const ids = (ords || []).map(o => o.id);
-    if (ids.length) {
-      const { data: its, error: e3 } = await supabase.from("order_items").select("order_id, kitchen_status").in("order_id", ids);
-      // Kalem durumu okunamadiysa eski sayilar kalir (Hazir dugmeleri kaybolmasin).
-      if (e3) {
-        setYukHata(true);
-        if (firstLoad.current) { setLoading(false); firstLoad.current = false; }
-        return;
-      }
-      const stats = {};
-      (its || []).forEach(i => {
-        const s = stats[i.order_id] || (stats[i.order_id] = { unready: 0, ready: 0, total: 0 });
-        s.total++;
-        if (i.kitchen_status === "pending" || i.kitchen_status === "preparing") s.unready++;
-        if (i.kitchen_status === "ready") s.ready++;
-      });
-      setItemStats(stats);
-    } else setItemStats({});
+    const liste = (ords || []).map(servisHesap);
+    setOrders(nip && filter === "active" ? liste.sort(enSonOnce) : liste);
     if (firstLoad.current) { setLoading(false); firstLoad.current = false; }
   };
-
-  const [itemStats, setItemStats] = useState({});
 
   // Mutfak kontrolu artik siparis ekranindan da yapilabilir (kucuk ekip icin tek ekran)
   // Cift dokunus korumasi: ayni hesap isaretlenirken ikinci dokunus yok sayilir;
@@ -110,7 +102,7 @@ export default function OrdersPage() {
       const { error } = await supabase.from("order_items")
         .update({ kitchen_status: "ready" })
         .eq("order_id", orderId)
-        .in("kitchen_status", ["pending", "preparing"]);
+        .eq("sent_to_kitchen", true).in("kitchen_status", ["pending", "preparing"]);
       if (error) { hataGoster(personelHata(error)); return; }
       await supabase.from("orders").update({ status: "ready" }).eq("id", orderId).in("status", ["open", "sent", "preparing"]);
       await load();
@@ -120,13 +112,15 @@ export default function OrdersPage() {
     e.stopPropagation();
     return isaretle(orderId, async () => {
       const { error } = await supabase.from("order_items")
-        .update({ kitchen_status: "served" }).eq("order_id", orderId);
+        .update({ kitchen_status: "served" }).eq("order_id", orderId)
+        .eq("sent_to_kitchen", true).eq("kitchen_status", "ready");
       if (error) { hataGoster(personelHata(error)); return; }
       await load();
     });
   };
 
   useEffect(() => {
+    aktifFiltre.current = filter;
     load();
     const ch = supabase.channel("orders-list")
       .on("postgres_changes", {event:"*", schema:"public", table:"orders"}, load)
@@ -138,6 +132,7 @@ export default function OrdersPage() {
     window.addEventListener("focus", onWake);
     const iv = setInterval(() => { if (document.visibilityState === "visible") load(); }, 15000);
     return () => {
+      ++yukleme.current;
       supabase.removeChannel(ch);
       document.removeEventListener("visibilitychange", onWake);
       window.removeEventListener("focus", onWake);
@@ -156,7 +151,7 @@ export default function OrdersPage() {
     const { data, error } = await misafirHesapAc({ staffUser });
     setMisafirBusy(false);
     if (error || !data) { hataGoster(personelHata(error)); return; }
-    navigate("/orders/" + data.id);
+    navigate("/orders/" + data.id + (nip ? "?ekle=1" : ""));
   };
 
   const createOrder = async () => {
@@ -200,9 +195,11 @@ export default function OrdersPage() {
     if (error) { hataGoster(personelHata(error)); return; }
     setNewModal(false);
     setNewTableId(""); setNewCustomerName("");
-    navigate("/orders/" + data.id);
+    navigate("/orders/" + data.id + (nip ? "?ekle=1" : ""));
   };
 
+  const q = aramaMetni(query);
+  const liste = q ? orders.filter(o => aramaMetni([tableMap[o.table_id], o.customer_name || (!o.table_id ? "Misafir" : "")].filter(Boolean).join(" ")).includes(q)) : orders;
   if (loading) return (<div style={{color:"#888",fontFamily:cv,padding:20}}>Yükleniyor…</div>);
 
   return (
@@ -211,12 +208,12 @@ export default function OrdersPage() {
       {hata && <Bildirim tur="hata" metin={hata.m} key={hata.n}/>}
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:10,flexWrap:"wrap",gap:10}}>
         <div>
-          <div style={{fontSize:24,fontWeight:800}}>Siparişler</div>
-          <div style={{fontSize:11,color:"#888",letterSpacing:"1px"}}>{orders.length} SİPARİŞ</div>
+          <div style={{fontSize:24,fontWeight:800}}>{nip && filter === "active" ? "Açık hesaplar" : "Siparişler"}</div>
+          <div style={{fontSize:11,color:"#888",letterSpacing:"1px"}}>{liste.length} SİPARİŞ</div>
         </div>
         <div style={{display:"flex",gap:6}}>
           <button onClick={() => setNewModal(true)} style={{minHeight:44,padding:"10px 12px",background:"transparent",color:"#F0EDE8",border:"1px solid #3A3A3A",borderRadius:10,fontSize:12.5,fontWeight:700,cursor:"pointer"}}>Masa / İsim</button>
-          <button onClick={misafirAc} disabled={misafirBusy} style={{minHeight:44,padding:"0 18px",background:"#FFFFFF",color:"#000",border:"none",borderRadius:10,fontSize:15,fontWeight:800,cursor:"pointer",opacity:misafirBusy?0.6:1}}>{misafirBusy ? "Açılıyor…" : "+ Misafir"}</button>
+          <button onClick={misafirAc} disabled={misafirBusy} style={{minHeight:44,padding:"0 18px",background:nip ? "#D2FA65" : "#FFFFFF",color:"#111",border:"none",borderRadius:10,fontSize:15,fontWeight:800,cursor:"pointer",opacity:misafirBusy?0.6:1}}>{misafirBusy ? "Açılıyor…" : "+ Misafir"}</button>
         </div>
       </div>
 
@@ -236,9 +233,13 @@ export default function OrdersPage() {
         ))}
       </div>
 
-      {orders.length === 0 && !yukHata && <div style={{textAlign:"center",padding:40,color:"#888888",fontSize:13}}>Hiç sipariş yok</div>}
+      {nip && <input type="search" value={query} onChange={e => setQuery(e.target.value)}
+        aria-label="İsim, masa veya misafir numarası ara" placeholder="İsim, masa veya misafir no."
+        style={{font:"inherit",fontSize:16,width:"100%",boxSizing:"border-box",minHeight:46,padding:"0 14px",borderRadius:12,
+                background:"#202222",border:"1px solid #3A3D3A",color:"#F8F8F6",marginBottom:12}} />}
+      {liste.length === 0 && !yukHata && <div style={{textAlign:"center",padding:40,color:"#888888",fontSize:13}}>{q ? "Eşleşme yok" : "Hiç sipariş yok"}</div>}
 
-      {orders.map(o => {
+      {liste.map(o => {
         const st = STATUS_LABEL[o.status] || {label:o.status, color:"#888"};
         const where = o.table_id ? (tableMap[o.table_id] || "Masa") + (o.customer_name ? " · " + o.customer_name : "") : (o.customer_name || "Misafir");
         // Sure yalniz acik hesapta anlamli; kapali hesapta tarih zaten ustte.
@@ -249,31 +250,31 @@ export default function OrdersPage() {
             <div style={{flex:1,minWidth:0}}>
               <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
                 {o.stores?.slug && <span style={{display:"inline-block",background:o.stores.slug==="doner"?"#FFFFFF":"#222222",color:o.stores.slug==="doner"?"#000":"#F0EDE8",padding:"2px 8px",borderRadius:6,fontSize:12,fontWeight:600,letterSpacing:"0.2px"}}>{o.stores.slug==="doner"?"DÖNER":"PARIS"}</span>}
-                <div style={{fontSize:16,fontWeight:700,color:"#F0EDE8"}}>{where}</div>
+                <div style={{fontSize:17,fontWeight:700,color:"#F0EDE8",overflowWrap:"anywhere"}}>{where}</div>
                 <span style={{fontSize:12,padding:"2px 8px",background:st.color+"22",color:st.color,borderRadius:6,fontWeight:600,letterSpacing:"0.2px"}}>{st.label?.toLocaleUpperCase("tr-TR")}</span>
               </div>
-              <div style={{fontSize:12,color:"#888",marginTop:3}}>
+              {nip && o.sonUrun && <div style={{fontSize:14,color:"#C1C6BE",marginTop:5,overflowWrap:"anywhere"}}>{o.sonUrun}</div>}
+              <div style={{fontSize:12,color:"#ABAFA9",marginTop:3}}>
                 {new Date(o.created_at).toLocaleString("tr-TR", {hour:"2-digit", minute:"2-digit", day:"2-digit", month:"2-digit"})}
                 {aktif && <span style={{marginLeft:10}}>{sure(o.created_at)} önce</span>}
               </div>
             </div>
             <div style={{textAlign:"right",display:"flex",flexDirection:"column",alignItems:"flex-end",gap:6}}>
-              <div style={{fontSize:16,fontWeight:800,color:"#FFFFFF",fontVariantNumeric:"tabular-nums"}}>{tl(o.total)}</div>
-              {(() => {
-                const s = itemStats[o.id];
-                if (!s || o.status === "paid" || o.status === "cancelled" || o.status === "debt") return null;
-                if (s.unready > 0) return (
+              <div style={{fontSize:19,fontWeight:800,color:aktif && nip ? "#D2FA65" : "#fff",fontVariantNumeric:"tabular-nums"}}>
+                {tl(aktif && nip ? o.kalan : o.total)}
+              </div>
+              {nip && aktif && o.bolundu && <small style={{color:"#B9BCBA"}}>Kalan · {tl(o.total)} toplam</small>}
+              {aktif && o.unready > 0 && (
                   <button onClick={(e) => markReady(e, o.id)} disabled={isaretli} style={{minHeight:44,padding:"8px 14px",background:"#FFFFFF",color:"#000",border:"none",borderRadius:8,fontSize:13,fontWeight:800,cursor:"pointer",whiteSpace:"nowrap",opacity:isaretli?0.5:1}}>
-                    <Ikon ad="zil" boy={14} style={{marginRight:6}}/>Hazır ({s.unready})
+                    <Ikon ad="zil" boy={14} style={{marginRight:6}}/>Hazır ({o.unready})
                   </button>
-                );
-                if (s.ready > 0) return (
+                )}
+              {aktif && (nip || !o.unready) && o.ready > 0 && (
                   <button onClick={(e) => markServed(e, o.id)} disabled={isaretli} style={{minHeight:44,padding:"8px 14px",background:"transparent",color:"#FFFFFF",border:"1px solid #FFFFFF",borderRadius:8,fontSize:13,fontWeight:700,cursor:"pointer",whiteSpace:"nowrap",opacity:isaretli?0.5:1}}>
-                    <Ikon ad="onay" boy={14} style={{marginRight:6}}/>Teslim Edildi
+                    <Ikon ad="onay" boy={14} style={{marginRight:6}}/>Teslim et ({o.ready})
                   </button>
-                );
-                return null;
-              })()}
+                )}
+
             </div>
           </div>
         );

@@ -5,6 +5,8 @@ import { optionsText } from "../../lib/productOptions.js";
 import Ikon from "../../components/Ikon.jsx";
 import Bildirim from "../../components/Bildirim.jsx";
 
+import { activeKitchenTickets, itemService, useKitchenAlarm, advanceLines, recentDeliveries, stageAction } from "../../lib/kitchenService.js";
+
 const cv = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif";
 
 // Loud, distinctive ding using Web Audio (3 notes, square wave, high volume)
@@ -59,7 +61,45 @@ export default function KitchenPage() {
     return () => clearInterval(z);
   }, []);
 
+  const [closedOpen, setClosedOpen] = useState(false);
+  const [closedLines, setClosedLines] = useState(null);
+  const [closedError, setClosedError] = useState(false);
+  const closedSeq = useRef(0);
+  const refreshClosed = async () => {
+    if (!itemService || !closedOpen) return;
+    const seq = ++closedSeq.current;
+    try {
+      const lines = await recentDeliveries(staffUser?.store_ids);
+      if (seq === closedSeq.current) { setClosedLines(lines); setClosedError(false); }
+    } catch {
+      if (seq === closedSeq.current) setClosedError(true);
+    }
+  };
+  useEffect(() => {
+    if (!itemService || !closedOpen) return;
+    refreshClosed();
+    const timer = setInterval(refreshClosed, 10000);
+    return () => { clearInterval(timer); closedSeq.current++; };
+  }, [closedOpen, staffUser?.store_ids?.join(",")]);
+  const loadSeq = useRef(0);
+  const [syncError, setSyncError] = useState(false);
+  useKitchenAlarm(tickets, loading, () => {
+    if (soundOn) playLoudDing(audioCtxRef);
+    setFlash(true);
+    setTimeout(() => setFlash(false), 1500);
+  });
+
   const load = async () => {
+    if (itemService) {
+      const seq = ++loadSeq.current;
+      try {
+        const next = await activeKitchenTickets(staffUser?.store_ids);
+        if (seq === loadSeq.current) { setTickets(next); setLoading(false); setSyncError(false); }
+      } catch {
+        if (seq === loadSeq.current) setSyncError(true);
+      }
+      return;
+    }
     const { data: orders } = await supabase
       .from("orders")
       .select("id, table_id, customer_name, created_at, status, note, origin_store_id, stores:origin_store_id(slug, name)")
@@ -101,7 +141,7 @@ export default function KitchenPage() {
     const ch = supabase
       .channel("kitchen-page")
       .on("postgres_changes", {event:"*", schema:"public", table:"order_items"}, (payload) => {
-        if (payload.eventType === "INSERT" && payload.new?.kitchen_status === "pending") {
+        if (!itemService && payload.eventType === "INSERT" && payload.new?.kitchen_status === "pending") {
           if (!knownItemIdsRef.current.has(payload.new.id)) {
             knownItemIdsRef.current.add(payload.new.id);
             if (soundOn) playLoudDing(audioCtxRef);
@@ -115,6 +155,7 @@ export default function KitchenPage() {
 
     // Polling fallback (every 4s)
     const poller = setInterval(async () => {
+      if (itemService) { load(); return; }
       const { data: newItems } = await supabase
         .from("order_items").select("id,kitchen_status,created_at")
         .eq("kitchen_status", "pending").order("created_at", {ascending:false}).limit(10);
@@ -134,8 +175,8 @@ export default function KitchenPage() {
       }
     }, 4000);
 
-    return () => { supabase.removeChannel(ch); clearInterval(poller); };
-  }, [soundOn]);
+    return () => { loadSeq.current++; supabase.removeChannel(ch); clearInterval(poller); };
+  }, [soundOn, staffUser?.store_ids?.join(",")]);
 
   // Populate known ids from initial load
   useEffect(() => {
@@ -212,6 +253,16 @@ export default function KitchenPage() {
     await load();
   };
 
+  const ilerlet = async (items, teslim = false) => {
+    try {
+      if (!await advanceLines(items, staffUser?.store_ids, teslim)) {
+        setHata({ m:"Sipariş değişti, listeyi kontrol et", n:Date.now() });
+      }
+    } finally {
+      await Promise.all([load(), refreshClosed()]);
+    }
+  };
+
   // Dugme, islem + liste yenilenene kadar ve 700 ms daha kilitli kalir: ayni
   // noktada beliren SONRAKI asama dugmesi ikinci dokunusu yutmasin.
   const calistir = async (id, fn) => {
@@ -226,6 +277,7 @@ export default function KitchenPage() {
     }, 700);
   };
 
+  if (loading && syncError) return <button onClick={load} style={{padding:16}}>Siparişler yüklenemedi · Tekrar dene</button>;
   if (loading) return (<div style={{color:"#888",fontFamily:cv,padding:20}}>Yükleniyor…</div>);
 
   const totalItems = tickets.reduce((s,t) => s + t.items.length, 0);
@@ -261,19 +313,21 @@ export default function KitchenPage() {
         </button>
       )}
 
-      {tickets.length === 0 && <div style={{textAlign:"center",padding:60,color:"#888888",fontSize:14}}>Aktif sipariş yok</div>}
+      {syncError && <div role="alert" style={{color:"#f2be96",marginBottom:12}}>Bağlantı kesildi. Son liste gösteriliyor.</div>}
+      {!syncError && tickets.length === 0 && <div style={{textAlign:"center",padding:60,color:"#888888",fontSize:14}}>Aktif sipariş yok</div>}
 
       {[...tickets].sort((a, b) =>
         new Date(a.order.created_at) - new Date(b.order.created_at)
       ).map(t => {
         const waitMin = Math.round((Date.now() - new Date(t.order.created_at).getTime()) / 60000);
         const urgent = waitMin >= 15;
-        const allPending = t.items.every(it => it.kitchen_status === "pending");
+
         const allReady = t.items.every(it => it.kitchen_status === "ready");
         const anyPending = t.items.some(it => it.kitchen_status === "pending");
         const kilitli = !!isleniyor[t.order.id];
-        const anyPreparing = t.items.some(it => it.kitchen_status === "preparing");
+
         const stage = allReady ? "ready" : (anyPending ? "pending" : "preparing");
+        const bulk = fallback => itemService ? () => ilerlet(t.items.filter(it => it.kitchen_status === stage)) : fallback;
 
         const cardBg = stage === "ready" ? "#161616" : "#1A1A1A";
         const cardBorder = urgent ? "#FFFFFF" : "#2A2A2A";
@@ -299,7 +353,8 @@ export default function KitchenPage() {
               // Biten kalem geri cekilir; bekleyen ve hazirlanan one cikar.
               const itemColor = it.kitchen_status === "ready" ? "#8A8580" : "#F0EDE8";
               return (
-                <div key={it.id} style={{padding:"8px 0",borderTop:"1px solid #2A2A2A"}}>
+                <div key={it.id} style={{padding:"8px 0",borderTop:"1px solid #2A2A2A",display:"flex",alignItems:"center",gap:8}}>
+                  <div style={{flex:1,minWidth:0,overflowWrap:"anywhere"}}>
                   <div style={{fontSize:15,fontWeight:700,color:itemColor}}>
                     {it.quantity}× {it.product_name}
                     {it.is_takeaway && <span style={{marginLeft:8,padding:"2px 8px",background:"#FFFFFF",color:"#000",borderRadius:10,fontSize:11,fontWeight:800,letterSpacing:"0.5px"}}><Ikon ad="bardak" boy={11} style={{marginRight:4}}/>PAKET</span>}
@@ -307,23 +362,32 @@ export default function KitchenPage() {
                   </div>
                   {opts && <div style={{fontSize:12,color:"#8A8580",marginTop:2,fontWeight:600}}>{opts}</div>}
                   {it.notes && <div style={{fontSize:12,color:"#aaa",fontStyle:"italic",marginTop:2}}>Not: {it.notes}</div>}
+                  </div>
+                  {itemService && t.items.length > 1 && (
+                    <button disabled={kilitli || syncError}
+                      aria-label={it.quantity+" × "+it.product_name+" · "+stageAction[it.kitchen_status]}
+                      onClick={() => calistir(t.order.id, () => ilerlet([it]))}
+                      style={{minHeight:44,padding:"8px 12px",border:"1px solid #41443e",borderRadius:10,fontSize:14,fontWeight:700,cursor:"pointer",color:it.kitchen_status==="ready"?"#111":"#fff",background:it.kitchen_status==="ready"?"#d2fa65":"#262726",opacity:kilitli?0.5:1}}>
+                      {stageAction[it.kitchen_status]}
+                    </button>
+                  )}
                 </div>
               );
             })}
 
             <div style={{marginTop:12,display:"flex",gap:6}}>
               {anyPending && (
-                <button onClick={() => calistir(t.order.id, startPreparingAll)} disabled={kilitli} style={{flex:1,padding:"14px",background:"#FFFFFF",color:"#000",border:"none",borderRadius:10,fontSize:14,fontWeight:800,cursor:"pointer",letterSpacing:"0.5px",opacity:kilitli?0.5:1}}>
-                  <Ikon ad="mutfak" boy={15} style={{marginRight:7}}/>Hazırlamaya başla
+                <button onClick={() => calistir(t.order.id, bulk(startPreparingAll))} disabled={kilitli || syncError} style={{flex:1,padding:"14px",background:"#FFFFFF",color:"#000",border:"none",borderRadius:10,fontSize:14,fontWeight:800,cursor:"pointer",letterSpacing:"0.5px",opacity:kilitli?0.5:1}}>
+                  <Ikon ad="mutfak" boy={15} style={{marginRight:7}}/>{itemService && t.items.length > 1 ? "Bekleyenleri başlat" : "Hazırlamaya başla"}
                 </button>
               )}
               {!anyPending && !allReady && (
-                <button onClick={() => calistir(t.order.id, markAllReady)} disabled={kilitli} style={{flex:1,padding:"14px",background:"#FFFFFF",color:"#000",border:"none",borderRadius:10,fontSize:14,fontWeight:800,cursor:"pointer",letterSpacing:"0.5px",opacity:kilitli?0.5:1}}>
+                <button onClick={() => calistir(t.order.id, bulk(markAllReady))} disabled={kilitli || syncError} style={{flex:1,padding:"14px",background:"#FFFFFF",color:"#000",border:"none",borderRadius:10,fontSize:14,fontWeight:800,cursor:"pointer",letterSpacing:"0.5px",opacity:kilitli?0.5:1}}>
                   <Ikon ad="onay" boy={15} style={{marginRight:7}}/>Hepsi Hazır
                 </button>
               )}
               {allReady && (
-                <button onClick={() => calistir(t.order.id, markServedAndClose)} disabled={kilitli} style={{flex:1,padding:"14px",background:"#FFFFFF",color:"#000",border:"none",borderRadius:10,fontSize:14,fontWeight:800,cursor:"pointer",letterSpacing:"0.5px",opacity:kilitli?0.5:1}}>
+                <button onClick={() => calistir(t.order.id, bulk(markServedAndClose))} disabled={kilitli || syncError} style={{flex:1,padding:"14px",background:"#FFFFFF",color:"#000",border:"none",borderRadius:10,fontSize:14,fontWeight:800,cursor:"pointer",letterSpacing:"0.5px",opacity:kilitli?0.5:1}}>
                   <Ikon ad="onay" boy={15} style={{marginRight:7}}/>Servis Edildi<Ikon ad="oksag" boy={13} style={{margin:"0 5px"}}/>Kapat
                 </button>
               )}
@@ -332,6 +396,35 @@ export default function KitchenPage() {
         );
       })}
 
+      {itemService && (
+        <section style={{borderTop:"1px solid #333",paddingTop:12,marginTop:18}}>
+          <button aria-expanded={closedOpen} onClick={() => { setClosedLines(null); setClosedError(false); setClosedOpen(v => !v); }}
+            style={{minHeight:46,width:"100%",color:"#ccc",background:"#1a1a1a",border:"1px solid #333",borderRadius:10,fontSize:14,fontWeight:600,cursor:"pointer"}}>
+            Teslim kontrolü {closedOpen ? "−" : "+"}
+          </button>
+          {closedOpen && <>
+            <p style={{fontSize:13,color:"#bbb"}}>Son 12 saatte kapanmış adisyonlar. Yeniden hazırlamadan önce teslimi kontrol et.</p>
+            {closedError ? <button onClick={refreshClosed}>Yüklenemedi · Tekrar dene</button> :
+              closedLines === null ? <p>Yükleniyor…</p> :
+              !closedLines.length ? <p>Teslimi bekleyen ürün yok.</p> :
+              closedLines.map(it => {
+                const o = it.orders;
+                const owner = [o.cafe_tables?.name, o.customer_name].filter(Boolean).join(" · ") || "Misafir";
+                return <div key={it.id} style={{display:"flex",gap:10,alignItems:"center",padding:"12px 0",borderBottom:"1px solid #333"}}>
+                  <div style={{flex:1,minWidth:0,overflowWrap:"anywhere"}}>
+                    <div style={{fontSize:13,color:"#bbb"}}>{owner} · {o.status === "paid" ? "Ödendi" : "Borca yazıldı"} · {new Date(it.created_at).toLocaleTimeString("tr-TR",{hour:"2-digit",minute:"2-digit"})}</div>
+                    <b>{it.quantity} × {it.product_name}</b>
+                    {it.selected_options && <div style={{fontSize:13}}>{optionsText(it.selected_options)}</div>}
+                  </div>
+                  <button disabled={!!isleniyor[it.order_id]} onClick={() => calistir(it.order_id, () => ilerlet([it], true))}
+                    style={{minHeight:46,padding:"8px 12px",border:"1px solid #484848",borderRadius:10,fontSize:14,color:"#eee",background:"#222",cursor:"pointer"}}>
+                    Teslim edildi
+                  </button>
+                </div>;
+              })}
+          </>}
+        </section>
+      )}
       {hata && <Bildirim tur="hata" metin={hata.m} key={hata.n}/>}
     </div>
   );

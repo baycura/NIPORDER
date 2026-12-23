@@ -1,0 +1,55 @@
+.nip-servis-ust, .nip-servis-alt, .nip-son-hesap, .nip-servis-kisayol button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.nip-servis-ust { margin-bottom: 14px; }
+.nip-servis-ust h1 { margin: 0; color: #f8f8f6; font-size: 30px; letter-spacing: -.04em; }
+.nip-servis-kisayol {
+  display: grid;
+  gap: 9px;
+  grid-template-columns: minmax(0,1fr);
+}
+.nip-servis-ust button, .nip-servis-alt button, .nip-servis-kisayol button, .nip-son-hesap {
+  min-height: 44px;
+  font: inherit;
+  font-weight: 650;
+  text-align: left;
+  background: #202222;
+  color: #f8f8f6;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: 13px;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+.nip-servis-kisayol button { padding: 16px; min-height: 66px; font-size: 18px; }
+.nip-servis-kisayol button.nip-yeni { background: #d2fa65; color: #101111; font-size: 20px; }
+.nip-servis-kisayol button:disabled { opacity: .6; }
+.nip-servis-kisayol button:active { filter: brightness(1.2); }
+.nip-servis-kisayol button:not(.nip-yeni) span {
+  padding: 5px 12px;
+  border-radius: 2em;
+  background: #383b38;
+  font-size: 15px;
+}
+.nip-servis-alt { margin: 10px 0 14px; color: #b9bcba; font-size: 14px; }
+.nip-servis-alt button { display: flex; align-items: center; gap: 8px; }
+.nip-son-hesap {
+  width: 100%;
+  padding: 14px 16px;
+  margin-bottom: 15px;
+  border: 1px solid #343635;
+  background: #181919;
+}
+.nip-son-hesap span { display: grid; min-width: 0; gap: 4px; }
+.nip-son-hesap span:last-child { text-align: right; flex-shrink: 0; color: #d2fa65; font-size: 20px; }
+.nip-son-hesap b, .nip-son-hesap small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nip-son-hesap small { font-weight: 500; color: #b9bcba; font-size: 13px; }
+.nip-masa-panel summary { padding: 16px 0; font-size: 17px; font-weight: 700; cursor: pointer; }
+.nip-masa-panel summary span { margin-left: 6px; font-weight: 500; font-size: 13px; color: #b9bcba; }
+@media (min-width: 620px) {
+  .nip-servis-kisayol { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+  .nip-servis-kisayol button { min-height: 86px; }
+}

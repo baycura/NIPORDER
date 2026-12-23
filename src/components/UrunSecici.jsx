@@ -26,11 +26,11 @@ export default function UrunSecici({
   takeawayMode = false, onTakeaway,
   prodSearch = "", onSearch,
   selectedCat = null, onCat,
-  onAdd, kapali = false, parlayanId = null,
+  hizliMenu, onAdd, kapali = false, parlayanId = null,
 }) {
   // Arama doluysa kategori fark etmeksizin TUM urunlerde arar (TR harf uyumlu);
   // basiyla eslesenler one gelir. Bossa secili kategorinin listesi.
-  const trLow = (s) => String(s || "").toLocaleLowerCase("tr");
+  const trLow = (s) => String(s || "").toLocaleLowerCase("tr").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ı/g, "i");
   const q = trLow(prodSearch.trim());
   // PARTI FILTRESI: gece 1'de 142 urun arasinda urun aramak servisi yavaslatan
   // asil sey. Parti acikken liste parti urunlerine iner. "Tum menu" cikisi
@@ -77,7 +77,7 @@ export default function UrunSecici({
   const barkodlaEkle = (kod) => {
     const p = barkodBul(kod);
     if (!p) return { metin: "Kayıtlı değil: " + kod, hata: true };
-    if (kapali) return { metin: "Hesap kapalı", hata: true };
+    if (kapali) return { metin: "Hesap şu anda eklemeye kapalı", hata: true };
     ekle(p);
     return "Eklendi: " + p.name;
   };
@@ -91,6 +91,11 @@ export default function UrunSecici({
     ekle(p);
     onSearch && onSearch("");
   };
+
+  if (hizliMenu) return <>
+    {hizliMenu({ catChips, partiSuzulu, filteredProducts, aramaEnter, onOkut: () => setOkut(true) })}
+    {okut && <BarkodOkut surekli baslik="Barkod okut" aciklama="Ürünün barkodunu çerçeveye tut; okununca hesaba eklenir." onOkundu={barkodlaEkle} onKapat={() => setOkut(false)}/>}
+  </>;
 
   return (
     <>

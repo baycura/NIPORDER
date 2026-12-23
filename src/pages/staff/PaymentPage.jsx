@@ -21,6 +21,7 @@ import { cyclistHesap, CYCLIST_TURLERI } from "../../lib/cyclist.js";
 // Sahip karari: bolme KALEM SECEREK ("kim ne yedi"). Sunucu tarafi
 // nip_odeme_al'in p_kalemler parametresi (20260920_bolunmus_odeme.sql).
 const BOL = ozellik("bolunmusOdeme");
+const misafirEtiketi = ad => /^misafir(?:\s*#?\s*\d+)?$/i.test((ad || "").trim());
 
 const cv = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif";
 
@@ -78,6 +79,8 @@ export default function PaymentPage() {
   const [bolum, setBolum] = useState({});   // { order_id: {kalan, odemeSayisi} }
   // Acik penceredeki hesabin kalemleri ve kasiyerin sectikleri
   const [kalemler, setKalemler] = useState([]);
+  const [bolmeModu, setBolmeModu] = useState(false);
+  const [kalemHata, setKalemHata] = useState(false);
   const [secim, setSecim] = useState({});   // { order_item_id: adet }
   // CYCLIST INDIRIMI (sahip 28.11 / 01.12): kasiyerin kisayolu. Hesaptaki bira /
   // filtre kalemini tek dokunusla sabit Cyclist fiyatina indirir (bira 150,
@@ -197,23 +200,28 @@ export default function PaymentPage() {
     // Tutar kutusu KALAN ile acilir: yarim odenmis masada tam tutari istemek
     // kasiyerin en kolay yaptigi hata olurdu.
     const kalan = BOL && bolum[o.id] ? bolum[o.id].kalan : null;
-    setKalemler([]); setSecim({});
+    setKalemler([]); setSecim({}); setKalemHata(false);
+    setBolmeModu(BOL && yontem === "split");
     // Kalemler her zaman okunur: bolunmus odeme kapali olsa da Cyclist
     // indirimi kalemlere bakar. Bolme arayuzu yine BOL'a baglidir.
     // Cevap geldiginde pencere hala bu hesapsa yazilir (hizli masa degisimi).
     acikHesap.current = o.id;
-    kalemleriOku(o.id).then(liste => { if (liste && acikHesap.current === o.id) setKalemler(liste); });
-    setModal(o); setMethod(yontem);
+    kalemleriOku(o.id).then(liste => {
+      if (acikHesap.current !== o.id) return;
+      if (liste?.length) setKalemler(liste);
+      else setKalemHata(true);
+    });
+    setModal(o); setMethod(yontem === "split" ? "card" : yontem);
     setAmount(String(kalan != null && kalan > 0 ? Math.round(kalan) : (o.total || 0)));
     // Borca aktarirken kisi aramasi hesabin adiyla baslar: kisi kayitliysa
     // tek dokunusla secilir, degilse "+ Yeni kisi" adi hazir getirir.
-    setCustomerId(null); setCustomerSearch(yontem === "debt" ? (o.customer_name || "") : ""); setUyeAcik(false);
-    setUsePoints(!!o.use_points); setMemberPts(null); setFarkNedeni(""); setFarkTuru(null);
+    setCustomerId(null); setCustomerSearch(yontem === "debt" && !misafirEtiketi(o.customer_name) ? (o.customer_name || "") : ""); setUyeAcik(false);
+    setUsePoints(yontem === "card" && !!o.use_points); setMemberPts(null); setFarkNedeni(""); setFarkTuru(null);
     setYeniKisi(null);
     // Uyeye bagli siparis: cuzdan bakiyesi gosterilir, kasiyer puanla kapatabilir
     if (o.customer_id) {
       supabase.from("customers").select("name, points, outstanding_balance").eq("id", o.customer_id).maybeSingle()
-        .then(({ data }) => setMemberPts(uyeOf(data)));
+        .then(({ data }) => { if (acikHesap.current === o.id) setMemberPts(uyeOf(data)); });
     }
   };
 
@@ -232,14 +240,14 @@ export default function PaymentPage() {
   // olarak kapat" penceresi bu adedi farkli sayardi (inceleme 12.11).
   const ucretsiz = (k) => !(Number(k.final_price) > 0);
   const kalemTikla = (k) => setSecim(s => {
-    if (ucretsiz(k) || cycBusy) return s;
+    if (ucretsiz(k) || cycBusy || busy) return s;
     const y = { ...s };
     if (y[k.id]) delete y[k.id]; else y[k.id] = kalanAdet(k);
     return y;
   });
-  const adetDegis = (k, d) => setSecim(s => {
-    if (ucretsiz(k) || cycBusy) return s;
-    const yeni = Math.min(kalanAdet(k), Math.max(0, (s[k.id] || 0) + d));
+  const adetSec = (k, adet) => setSecim(s => {
+    if (ucretsiz(k) || cycBusy || busy) return s;
+    const yeni = Math.min(kalanAdet(k), Math.max(0, adet));
     const y = { ...s };
     if (yeni <= 0) delete y[k.id]; else y[k.id] = yeni;
     return y;
@@ -254,6 +262,8 @@ export default function PaymentPage() {
   // Bu odemeden SONRA kalan: hesap kapanacak mi onu soyler.
   const kalacakTL = secimListesi.length ? odenmemisTL - secilenTL : 0;
   const kismiOlacak = BOL && secimListesi.length > 0 && kalacakTL > 0.005;
+  const secimGerekli = bolmeModu && !secimListesi.length;
+  const kalemBekle = BOL && (bolmeModu || method === "debt") && !kalemler.length;
 
   // Beklenen tutar sunucudaki kuralla BIREBIR ayni olmali (nip_odeme_al):
   // kalem secildiyse secilenler, hesap zaten bolunmusse kalan, yoksa toplam.
@@ -300,8 +310,8 @@ export default function PaymentPage() {
   // uzerine yazar (bahsis); sunucu secilenin ALTINA inmeyi reddeder.
   useEffect(() => {
     if (!BOL || !modal) return;
-    if (secimListesi.length) setAmount(String(Math.round(secilenTL)));
-    else if (odenmemisTL > 0) setAmount(String(Math.round(odenmemisTL)));
+    if (secimListesi.length) setAmount(String(Math.round(secilenTL * 100) / 100));
+    else if (!usePoints && kalemler.length) setAmount(String(Math.round(beklenenTL * 100) / 100));
   }, [JSON.stringify(secim), kalemler.length]);
 
   // Kasada secilen uyenin puani da cekilir ki "puanla ode" onun icin de calissin.
@@ -335,6 +345,7 @@ export default function PaymentPage() {
     const ad = yeniKisi.ad.trim();
     const tel = telefonNormalize(yeniKisi.tel);
     if (ad.length < 2) { uyar("Ad gir (en az 2 harf)"); return; }
+    if (misafirEtiketi(ad)) { uyar("Borç kaydı için kişinin adını yaz."); return; }
     if (tel && tel.replace(/\D/g, "").length < 10) { uyar("Telefon eksik görünüyor — boş bırak ya da tam numarayı yaz"); return; }
     setYeniBusy(true);
     const { data, error } = await supabase.from("customers")
@@ -368,15 +379,24 @@ export default function PaymentPage() {
     const oid = searchParams.get("order");
     if (!oid || autoOpened.current || !orders.length) return;
     const o = orders.find(x => x.id === oid);
-    if (o) { autoOpened.current = true; openPay(o); }
-  }, [orders]);
+    if (o) {
+      const istek = searchParams.get("method");
+      autoOpened.current = true;
+      openPay(o, istek === "debt" || (BOL && istek === "split") ? istek : "card");
+    }
+  }, [orders, searchParams]);
 
   // Puan anahtari acilip kapandiginda odenecek tutar yeniden hesaplanir.
   useEffect(() => {
     if (!modal) return;
-    const kalan = usePoints ? Math.max(0, Number(modal.total || 0) - ptsCover(modal)) : Number(modal.total || 0);
+    const kalan = usePoints ? Math.max(0, Number(modal.total || 0) - ptsCover(modal)) : Math.round(beklenenTL * 100) / 100;
     setAmount(String(kalan));
   }, [usePoints]);
+
+  // Borçta veya kısmi ödemede puan düşülmez.
+  useEffect(() => {
+    if ((method === "debt" || kismiOlacak || bolunmus) && usePoints) setUsePoints(false);
+  }, [method, kismiOlacak, bolunmus, usePoints]);
 
   // Bakiye modal acildiktan sonra gelirse ya da kasada uye secilirse tutar
   // YALNIZCA puan kullaniliyorken guncellenir. Aksi halde kasiyerin elle
@@ -410,7 +430,7 @@ export default function PaymentPage() {
   // veride 6 siparis boyle olusmus. Fonksiyon siparisi de kilitliyor, ayni
   // hesap iki kez tahsil edilemiyor.
   const completePayment = async () => {
-    if (busy) return;
+    if (busy || cycBusy || kalemBekle || secimGerekli) return;
     const amt = Number(amount);
     // Puan tum tutari karsiliyorsa nakit 0 olabilir
     if ((!amt || amt <= 0) && !(usePoints && ptsCover(modal) >= Number(modal.total || 0))) { uyar("Geçerli tutar gir"); return; }
@@ -563,7 +583,93 @@ export default function PaymentPage() {
   const tutarYok = !(Number(amount) > 0) && !(usePoints && ptsCover(modal) >= Number(modal?.total || 0));
   const kisiYok = method === "debt" && !uyeId;
   const nedenYok = farkVar && farkNedeni.trim().length < 2;
-  const engel = tutarYok ? "Tutar gir" : kisiYok ? "Önce kişi seç" : nedenYok ? "Fark nedenini yaz" : null;
+  const engel = kalemBekle ? (kalemHata ? "Ürünler okunamadı" : "Ürünler yükleniyor…")
+              : secimGerekli ? "Ödenecek ürünü seç"
+              : tutarYok ? "Tutar gir" : kisiYok ? "Önce kişi seç" : nedenYok ? "Fark nedenini yaz" : null;
+
+  const kalemSecici = BOL && kalemler.length > 0 &&
+    (bolmeModu || bolunmus || kalemler.length > 1 || kalanAdet(kalemler[0]) > 1) && (
+    <div style={{marginBottom:12,background:"#0C0C0C",border:"1px solid #2A2A2A",borderRadius:10,overflow:"hidden"}}>
+      <div style={{padding:"9px 13px",borderBottom:"1px solid #1E1E1E",fontSize:12,color:"#888",fontWeight:600}}>
+        Ödenecek ürünleri seç
+      </div>
+
+      <div style={{maxHeight:210,overflowY:"auto"}}>
+        {kalemler.map(k => {
+          const kalanA = kalanAdet(k);
+          const secA = secilenAdet(k);
+          const bitti = kalanA <= 0;
+          const bedava = !bitti && ucretsiz(k);   // odenecek para yok
+          const secilmez = bitti || bedava;
+          return (
+            <div key={k.id}>
+            <div
+              onClick={() => !secilmez && kalemTikla(k)}
+              role={secilmez ? undefined : "button"}
+              tabIndex={secilmez ? undefined : 0}
+              onKeyDown={e => { if (e.target === e.currentTarget && !secilmez && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); kalemTikla(k); } }}
+              style={{display:"flex",alignItems:"center",gap:10,padding:"10px 13px",minHeight:44,
+                      borderBottom:"1px solid #161616",cursor:secilmez?"default":"pointer",
+                      background: secA > 0 ? "#1C1C1C" : "transparent", opacity: bitti ? 0.45 : bedava ? 0.7 : 1}}>
+              <span style={{width:18,flexShrink:0,color:secA>0?"#FFFFFF":"#3A3A3A",display:"flex"}}>
+                <Ikon ad={secA > 0 ? "onayli" : "bos"} boy={17}/>
+              </span>
+              <div style={{flex:1,minWidth:0}}>
+                <div style={{fontSize:13,fontWeight:700,color:bitti?"#666":"#F0EDE8",textDecoration:bitti?"line-through":"none"}}>
+                  {k.product_name}{k.quantity > 1 ? ` ×${k.quantity}` : ""}
+                </div>
+                <div style={{fontSize:11,color:"#888",marginTop:1}}>
+                  {bitti ? "ödendi" : bedava ? (k.is_treat ? "ikram · ödeme gerekmez" : "₺0 · ödeme gerekmez")
+                    : (k.odenen_adet > 0 ? `${k.odenen_adet} ödendi · ${kalanA} kaldı` : `₺${Math.round(k.final_price)}`)}
+                  {secA > 0 && kalanA > 1 && <> · seçilen {secA}</>}
+                </div>
+              </div>
+              {/* Adet>1 olan satirda kac adedinin odendigini secmek sart:
+                  6 biralik tek satirda gidenin 1 birasi odenebilmeli. */}
+              {!secilmez && kalanA > 5 && secA > 0 && (
+                <div onClick={e => e.stopPropagation()} style={{display:"flex",alignItems:"center",gap:4,flexShrink:0}}>
+                  <button onClick={() => adetSec(k, secA - 1)} aria-label="Azalt" style={{width:40,height:40,flexShrink:0,borderRadius:8,background:"#222",color:"#fff",border:"1px solid #333",fontSize:16,fontWeight:800,cursor:"pointer",lineHeight:1}}>−</button>
+                  <span style={{minWidth:16,textAlign:"center",fontSize:13,fontWeight:800}}>{secA}</span>
+                  <button onClick={() => adetSec(k, secA + 1)} aria-label="Artır" style={{width:40,height:40,flexShrink:0,borderRadius:8,background:"#222",color:"#fff",border:"1px solid #333",fontSize:16,fontWeight:800,cursor:"pointer",lineHeight:1}}>+</button>
+                </div>
+              )}
+              <span style={{fontSize:13,fontWeight:800,color:bitti?"#555":"#F0EDE8",flexShrink:0,fontVariantNumeric:"tabular-nums"}}>
+                ₺{Math.round(Number(k.final_price) * (secA > 0 ? secA : kalanA || k.quantity))}
+              </span>
+            </div>
+            {!secilmez && kalanA > 1 && (
+              <div role="group" aria-label={k.product_name + " adedi"} style={{display:"flex",gap:5,padding:"0 10px 9px",flexWrap:"wrap"}}>
+                {Array.from({length:Math.min(5, kalanA)}, (_, i) => i + 1).map(n => (
+                  <button type="button" key={n} aria-label={k.product_name + " · " + n + " adet"}
+                    aria-pressed={n === secA} disabled={cycBusy || busy}
+                    onClick={() => adetSec(k, n)}
+                    style={{minHeight:44,minWidth:44,flex:"1 0 44px",maxWidth:70,border:"1px solid #333",borderRadius:10,
+                            background:n===secA?"#D2FA65":"#222",color:n===secA?"#101111":"#fff",cursor:"pointer",fontSize:16,fontWeight:700}}>
+                    {n}
+                  </button>
+                ))}
+              </div>
+            )}
+            </div>
+          );
+        })}
+      </div>
+
+      <div style={{padding:"9px 13px",display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,flexWrap:"wrap",borderTop:"1px solid #1E1E1E"}}>
+        <span aria-live="polite" style={{fontSize:13,color:"#BBB"}}>
+          {secimListesi.length
+            ? <>Seçilen <b style={{color:"#F0EDE8"}}>₺{Math.round(secilenTL)}</b>{kismiOlacak && <> · sonra ₺{Math.round(kalacakTL)} kalacak</>}</>
+            : bolmeModu ? "Adede dokun veya satıra basarak tamamını seç." : "Kalem seçmezsen kalanın tamamı tahsil edilir."}
+        </span>
+        {bolmeModu && !secimListesi.length && (
+          <button onClick={() => setBolmeModu(false)} style={{padding:"8px 12px",borderRadius:8,border:"1px solid #444",background:"transparent",color:"#eee",cursor:"pointer"}}>Tüm hesabı öde</button>
+        )}
+        {secimListesi.length > 0 && (
+          <button onClick={() => setSecim({})} style={{padding:"6px 10px",background:"transparent",color:"#888",border:"1px solid #333",borderRadius:8,fontSize:11,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>Seçimi temizle</button>
+        )}
+      </div>
+    </div>
+  );
 
   return (
     <div style={{fontFamily:cv,color:"#F0EDE8"}}>
@@ -707,7 +813,7 @@ export default function PaymentPage() {
             if (!kirli && !busy && !cycBusy) setModal(null);
           }} style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.75)",display:"flex",alignItems:"flex-end",justifyContent:"center",zIndex:100}}>
           <div onClick={e=>e.stopPropagation()} style={{background:"#161616",border:"1px solid #2A2A2A",borderRadius:"16px 16px 0 0",padding:20,width:"100%",maxWidth:500,maxHeight:"90vh",overflowY:"auto"}}>
-            <div style={{fontSize:18,fontWeight:800,color:"#F0EDE8",marginBottom:16}}>Ödeme al</div>
+            <div style={{fontSize:18,fontWeight:800,color:"#F0EDE8",marginBottom:16}}>{method === "debt" ? "Hesaba yaz" : bolmeModu ? "Hesabı böl" : "Ödeme al"}</div>
 
             <div style={{background:"#0C0C0C",border:"1px solid #2A2A2A",borderRadius:10,padding:14,marginBottom:14}}>
               {modal.stores?.slug && <div style={{display:"inline-block",background:modal.stores.slug==="doner"?"#FFFFFF":"#222222",color:modal.stores.slug==="doner"?"#000":"#F0EDE8",padding:"2px 8px",borderRadius:6,fontSize:12,fontWeight:600,letterSpacing:"0.2px",marginBottom:6}}>{modal.stores.slug==="doner"?"DÖNER":"PARIS"}</div>}
@@ -752,6 +858,11 @@ export default function PaymentPage() {
                 </div>
               )}
             </div>
+
+            {kalemBekle && kalemHata && (
+              <div role="alert" style={{paddingBottom:12,color:"#F0EDE8"}}>Ürünler okunamadı. Pencereyi kapatıp tekrar dene.</div>
+            )}
+            {bolmeModu && kalemSecici}
 
             <div style={{display:"flex",gap:6,marginBottom:14}}>
               {[["cash","nakit","Nakit"],["card","kart","Kart"],["debt","veresiye","Borç"]].map(([k,ik,l]) => (
@@ -849,7 +960,7 @@ export default function PaymentPage() {
                 Borcunu ödemeden puan kullanamaz. Bu hesaptan kazandığı puan birikir.
               </div>
             )}
-            {uyeId && memberPts && memberPts.points > 0 && !(memberPts.borc > 0.005) && method !== "debt" && (
+            {!kismiOlacak && !bolunmus && uyeId && memberPts && memberPts.points > 0 && !(memberPts.borc > 0.005) && method !== "debt" && (
               <button onClick={() => { if (!cycBusy) setUsePoints(!usePoints); }} disabled={cycBusy}
                 style={{width:"100%",marginBottom:12,padding:"12px 14px",display:"flex",justifyContent:"space-between",alignItems:"center",
                         background:usePoints?"#000":"#161616",color:"#FFFFFF",
@@ -892,71 +1003,7 @@ export default function PaymentPage() {
               </div>
             )}
 
-            {/* ---- BOLUNMUS ODEME: kalan seridi + kalem secimi ---- */}
-            {BOL && kalemler.length > 0 && (odenenTLOnce > 0.005 || kalemler.length > 1) && (
-              <div style={{marginBottom:12,background:"#0C0C0C",border:"1px solid #2A2A2A",borderRadius:10,overflow:"hidden"}}>
-                <div style={{padding:"9px 13px",borderBottom:"1px solid #1E1E1E",fontSize:12,color:"#888",fontWeight:600}}>
-                  Kim ne ödüyor?
-                </div>
-
-                <div style={{maxHeight:210,overflowY:"auto"}}>
-                  {kalemler.map(k => {
-                    const kalanA = kalanAdet(k);
-                    const secA = secilenAdet(k);
-                    const bitti = kalanA <= 0;
-                    const bedava = !bitti && ucretsiz(k);   // odenecek para yok
-                    const secilmez = bitti || bedava;
-                    return (
-                      <div key={k.id}
-                        onClick={() => !secilmez && kalemTikla(k)}
-                        role={secilmez ? undefined : "button"}
-                        tabIndex={secilmez ? undefined : 0}
-                        onKeyDown={e => { if (!secilmez && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); kalemTikla(k); } }}
-                        style={{display:"flex",alignItems:"center",gap:10,padding:"10px 13px",minHeight:44,
-                                borderBottom:"1px solid #161616",cursor:secilmez?"default":"pointer",
-                                background: secA > 0 ? "#1C1C1C" : "transparent", opacity: bitti ? 0.45 : bedava ? 0.7 : 1}}>
-                        <span style={{width:18,flexShrink:0,color:secA>0?"#FFFFFF":"#3A3A3A",display:"flex"}}>
-                          <Ikon ad={secA > 0 ? "onayli" : "bos"} boy={17}/>
-                        </span>
-                        <div style={{flex:1,minWidth:0}}>
-                          <div style={{fontSize:13,fontWeight:700,color:bitti?"#666":"#F0EDE8",textDecoration:bitti?"line-through":"none"}}>
-                            {k.product_name}{k.quantity > 1 ? ` ×${k.quantity}` : ""}
-                          </div>
-                          <div style={{fontSize:11,color:"#888",marginTop:1}}>
-                            {bitti ? "ödendi" : bedava ? (k.is_treat ? "ikram · ödeme gerekmez" : "₺0 · ödeme gerekmez")
-                              : (k.odenen_adet > 0 ? `${k.odenen_adet} ödendi · ${kalanA} kaldı` : `₺${Math.round(k.final_price)}`)}
-                            {secA > 0 && kalanA > 1 && <> · seçilen {secA}</>}
-                          </div>
-                        </div>
-                        {/* Adet>1 olan satirda kac adedinin odendigini secmek sart:
-                            6 biralik tek satirda gidenin 1 birasi odenebilmeli. */}
-                        {!bitti && kalanA > 1 && secA > 0 && (
-                          <div onClick={e => e.stopPropagation()} style={{display:"flex",alignItems:"center",gap:4,flexShrink:0}}>
-                            <button onClick={() => adetDegis(k, -1)} aria-label="Azalt" style={{width:40,height:40,flexShrink:0,borderRadius:8,background:"#222",color:"#fff",border:"1px solid #333",fontSize:16,fontWeight:800,cursor:"pointer",lineHeight:1}}>−</button>
-                            <span style={{minWidth:16,textAlign:"center",fontSize:13,fontWeight:800}}>{secA}</span>
-                            <button onClick={() => adetDegis(k, +1)} aria-label="Artır" style={{width:40,height:40,flexShrink:0,borderRadius:8,background:"#222",color:"#fff",border:"1px solid #333",fontSize:16,fontWeight:800,cursor:"pointer",lineHeight:1}}>+</button>
-                          </div>
-                        )}
-                        <span style={{fontSize:13,fontWeight:800,color:bitti?"#555":"#F0EDE8",flexShrink:0,fontVariantNumeric:"tabular-nums"}}>
-                          ₺{Math.round(Number(k.final_price) * (secA > 0 ? secA : kalanA || k.quantity))}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                <div style={{padding:"9px 13px",display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,flexWrap:"wrap",borderTop:"1px solid #1E1E1E"}}>
-                  <span style={{fontSize:11,color:"#888"}}>
-                    {secimListesi.length
-                      ? <>Seçilen <b style={{color:"#F0EDE8"}}>₺{Math.round(secilenTL)}</b>{kismiOlacak && <> · sonra ₺{Math.round(kalacakTL)} kalacak</>}</>
-                      : "Kalemlere dokunarak kimin ne ödediğini seç — hiç seçmezsen kalanın tamamı tahsil edilir"}
-                  </span>
-                  {secimListesi.length > 0 && (
-                    <button onClick={() => setSecim({})} style={{padding:"6px 10px",background:"transparent",color:"#888",border:"1px solid #333",borderRadius:8,fontSize:11,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>Seçimi temizle</button>
-                  )}
-                </div>
-              </div>
-            )}
+            {!bolmeModu && kalemSecici}
 
             <div style={{marginBottom:12}}>
               <div style={{fontSize:12,color:"#888",letterSpacing:"0.2px",fontWeight:600,marginBottom:5}}>Tutar (₺)</div>
@@ -1024,8 +1071,20 @@ export default function PaymentPage() {
             </div>
 
 
+            {method === "debt" && uyeId && !kalemBekle && !secimGerekli && (
+              <div aria-live="polite" style={{marginBottom:14,padding:"12px",background:"#0C0C0C",borderRadius:10,lineHeight:1.7,fontSize:14}}>
+                <b>{memberPts?.name || modal.customer_name || "Seçili kişi"}</b>
+                {memberPts && Number.isFinite(memberPts.borc) && Number(amount) > 0 && (
+                  <>
+                    <div style={{display:"flex",justifyContent:"space-between",color:"#bbb"}}><span>Önceki borç</span><span>{tl(memberPts.borc)}</span></div>
+                    <div style={{display:"flex",justifyContent:"space-between"}}><span>Yeni toplam borç</span><strong style={{color:"#D2FA65"}}>{tl(memberPts.borc + Number(amount))}</strong></div>
+                  </>
+                )}
+                <div style={{color:"#bbb",fontSize:12}}>Tahsilat yapılmayacak.</div>
+              </div>
+            )}
             <div style={{display:"flex",gap:8}}>
-              <button onClick={() => setModal(null)} disabled={cycBusy} style={{flex:1,padding:"14px",background:"transparent",color:"#888",border:"1px solid #333",borderRadius:10,fontSize:14,fontWeight:700,cursor:cycBusy?"wait":"pointer",opacity:cycBusy?0.6:1}}>Vazgeç</button>
+              <button onClick={() => setModal(null)} disabled={cycBusy || busy} style={{flex:1,padding:"14px",background:"transparent",color:"#888",border:"1px solid #333",borderRadius:10,fontSize:14,fontWeight:700,cursor:cycBusy?"wait":"pointer",opacity:cycBusy?0.6:1}}>Vazgeç</button>
               <button onClick={completePayment} disabled={busy || cycBusy || !!engel}
                 style={{flex:2,padding:"14px",border:"none",borderRadius:10,fontSize:14,fontWeight:800,
                         fontFamily:"inherit",opacity:(busy||cycBusy)?0.6:1,
@@ -1033,7 +1092,7 @@ export default function PaymentPage() {
                         color:engel?"#8A8580":"#000",
                         cursor:engel?"default":"pointer"}}>
                 {busy?"Kaydediliyor…"
-                  :engel || (method==="debt"?"Borca Yaz":"Tahsilat")}</button>
+                  :engel || (method==="debt"?"Borca yaz · "+tl(amount):bolmeModu?"Onayla · "+tl(amount):"Tahsilat")}</button>
             </div>
           </div>
         </div>

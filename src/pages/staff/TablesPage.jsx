@@ -7,20 +7,26 @@ import Ikon from "../../components/Ikon.jsx";
 import HaftalikLig from "../../components/HaftalikLig.jsx";
 import { businessDayStart } from "../../lib/businessDay.js";
 import { partiDurumOku, biterYazi } from "../../lib/parti.js";
-import { ozellik } from "../../lib/profil.js";
+import { ozellik, PROFIL } from "../../lib/profil.js";
 import TelegramBagla from "../../components/TelegramBagla.jsx";
 import KasaSayKarti from "../../components/KasaSayKarti.jsx";
 import Bildirim, { useSonListe } from "../../components/Bildirim.jsx";
 import { misafirHesapAc } from "../../lib/misafirHesap.js";
 import { useCanliYenile } from "../../lib/canliYenile.js";
 import { tl, sure } from "../../lib/para.js";
+import { SERVIS_KALEMLERI, servisHesap, enSonOnce } from "./servisHesap.js";
+import "./ServiceHub.css";
 import { personelHata } from "../../lib/errorText.js";
 
 const cv = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif";
 
+const nip = PROFIL === "nip";
+const MasaPaneli = nip ? "details" : "div";
+
 export default function TablesPage() {
   const navigate = useNavigate();
   const { staffUser } = useAuth();
+  const [diger, setDiger] = useState(false);
   const [tables, setTables] = useState([]);
   const [orders, setOrders]  = useState([]);
   const [loading, setLoading] = useState(true);
@@ -49,7 +55,7 @@ export default function TablesPage() {
   const [hata, setHata] = useState(null);
   const hataGoster = (err) => setHata({ m: personelHata(err), n: Date.now() });
 
-  const kalemAdedi = (o) => Number(o.order_items?.[0]?.count || 0);
+  const kalemAdedi = (o) => nip ? (o.order_items?.length || 0) : Number(o.order_items?.[0]?.count || 0);
 
   // sessiz: arka planda tazeleme (useCanliYenile). "Yukleniyor" ekrani
   // gosterilmez; liste yerinde guncellenir. Ag hatasinda eski liste kalir.
@@ -61,14 +67,15 @@ export default function TablesPage() {
     if (!sessiz) { setLoading(true); setHata(null); }
     const [{data: tabs, error: masaHata}, {data: ords, error: hesapHata}] = await Promise.all([
       supabase.from("cafe_tables").select("*").in("store_id", staffUser?.store_ids?.length ? staffUser.store_ids : ["00000000-0000-0000-0000-000000000000"]).order("sort_order").order("name"),
-      supabase.from("orders").select("id, table_id, customer_name, total, status, created_at, origin_store_id, stores:origin_store_id(slug, name), staff:staff_id(name), order_items(count)").in("origin_store_id", staffUser?.store_ids?.length ? staffUser.store_ids : ["00000000-0000-0000-0000-000000000000"]).in("status", ["open","sent","preparing","ready"]),
+      supabase.from("orders").select(`id, table_id, customer_name, total, status, created_at, origin_store_id, stores:origin_store_id(slug, name), staff:staff_id(name), ${nip ? SERVIS_KALEMLERI : "order_items(count)"}`).in("origin_store_id", staffUser?.store_ids?.length ? staffUser.store_ids : ["00000000-0000-0000-0000-000000000000"]).in("status", ["open","sent","preparing","ready"]),
     ]);
     if (no !== yuklemeNo.current) return;
     // Ilk yuklemede de: hata "0/0 dolu" gibi bos liste olarak gorunmesin.
     if (masaHata || hesapHata) { setYukHata(true); setLoading(false); return; }
     setYukHata(false);
     setTables(tabs || []);
-    setOrders(ords || []);
+    setOrders(nip ? (ords || []).map(servisHesap).sort(enSonOnce)
+      : (ords || []).map(o => ({ ...o, kalan: Number(o.total || 0) })));
     setLoading(false);
   };
 
@@ -130,7 +137,7 @@ export default function TablesPage() {
     setAciliyor(false);
     if (error || !newOrd) { hataGoster(error); return; }
     setSonrakiMisafir((no || 0) + 1);
-    navigate("/orders/" + newOrd.id);
+    navigate("/orders/" + newOrd.id + (nip ? "?ekle=1" : ""));
   };
 
   const tableOrders = (tableId) => orders.filter(o => o.table_id === tableId);
@@ -156,7 +163,7 @@ export default function TablesPage() {
     }).select().single();
     setAciliyor(false);
     if (error) { hataGoster(error); return; }
-    navigate("/orders/" + newOrd.id);
+    navigate("/orders/" + newOrd.id + (nip ? "?ekle=1" : ""));
   };
 
   const createWalkinOrder = async () => {
@@ -166,6 +173,19 @@ export default function TablesPage() {
     if (!name) { setWalkinOpen(false); misafirAc(); return; }
     if (aciliyor) return;
     setAciliyor(true);
+    // Üye kimliği kesin eşleşmedir. Sadece benzer isimli hesapları asla birleştirme.
+    if (nip && secilenUye?.id) {
+      const { data: acik, error: kontrolHata } = await supabase.from("orders")
+        .select("id").eq("customer_id", secilenUye.id).eq("origin_store_id", staffUser?.store_ids?.[0])
+        .in("status", ["open", "sent", "preparing", "ready"]).order("created_at", { ascending: false }).limit(1);
+      if (kontrolHata) { setAciliyor(false); hataGoster(kontrolHata); return; }
+      if (acik?.length && await onayla(name + " adına açık bir hesap var. Bu hesaba gitmek ister misin?")) {
+        setAciliyor(false); setWalkinOpen(false);
+        navigate("/orders/" + acik[0].id + "?ekle=1");
+        return;
+      }
+      if (acik?.length) { setAciliyor(false); return; }
+    }
     const { data: newOrd, error } = await supabase.from("orders").insert({
       table_id: null, customer_name: name,
       customer_id: secilenUye?.id || null,
@@ -175,7 +195,7 @@ export default function TablesPage() {
     setAciliyor(false);
     if (error) { hataGoster(error); return; }
     setWalkinOpen(false); setWalkinName(""); setSecilenUye(null);
-    navigate("/orders/" + newOrd.id);
+    navigate("/orders/" + newOrd.id + (nip ? "?ekle=1" : ""));
   };
 
   // Yazdikca uye onerisi. Turkce karakter farki eslesmeyi bozmasin diye
@@ -199,7 +219,7 @@ export default function TablesPage() {
   if (loading) return <div style={{color:"#888",fontFamily:cv,padding:20}}>Yükleniyor…</div>;
 
   const occupiedCount = tables.filter(t => tableHasOpenOrder(t.id)).length;
-  const acikToplam = orders.reduce((s, o) => s + Number(o.total || 0), 0);
+  const acikToplam = orders.reduce((s, o) => s + o.kalan, 0);
 
   // ACIK HESAPLAR TEK LISTE. Eskiden masasiz hesaplar ayri bir bolumdeydi ve
   // dolu masalar bos masalarla ayni izgarada duruyordu; garson servis sirasinda
@@ -210,28 +230,30 @@ export default function TablesPage() {
   const ekleGit = (id) => navigate("/orders/" + id + "?ekle=1");
   orders.filter(o => !o.table_id).forEach(o => acikSatirlar.push({
     key: "o" + o.id, ad: (o.customer_name || "İsimsiz"),
-    alt: "Masasız · " + sure(o.created_at), tutar: Number(o.total || 0),
+    alt: [o.sonUrun, "Masasız", sure(o.created_at)].filter(Boolean).join(" · "), tutar: o.kalan,
     magaza: o.stores?.slug, git: () => navigate("/orders/" + o.id), ekle: () => ekleGit(o.id),
   }));
   filtered.forEach(t => {
     const ords = tableOrders(t.id);
     if (!ords.length) return;
-    const toplam = ords.reduce((s, o) => s + Number(o.total || 0), 0);
+    const toplam = ords.reduce((s, o) => s + o.kalan, 0);
     if (ords.length === 1 && !t.shared) {
       const o = ords[0];
       const adet = kalemAdedi(o);
       acikSatirlar.push({
-        key: "t" + t.id, ad: t.name, tutar: toplam, magaza: o.stores?.slug,
-        alt: [sure(o.created_at), o.staff?.name, adet ? adet + " ürün" : null].filter(Boolean).join(" · "),
+        key: "t" + t.id, ad: nip ? [t.name, o.customer_name].filter(Boolean).join(" · ") : t.name, tutar: toplam, magaza: o.stores?.slug,
+        alt: [o.sonUrun, sure(o.created_at), o.staff?.name, adet ? adet + " ürün" : null].filter(Boolean).join(" · "),
         git: () => navigate("/orders/" + o.id), ekle: () => ekleGit(o.id),
       });
     } else {
       acikSatirlar.push({
         key: "t" + t.id, ad: t.name + " · " + ords.length + " kişi", tutar: toplam, masa: t, ords,
-        alt: ords.map(o => (o.customer_name || "İsimsiz") + " " + tl(o.total)).join(" · "),
+        alt: ords.map(o => (o.customer_name || "İsimsiz") + " " + tl(o.kalan)).join(" · "),
       });
     }
   });
+  const sonHesap = orders.find(o => kalemAdedi(o) > 0);
+  const sonMasa = sonHesap && tables.find(t => t.id === sonHesap.table_id);
   const bosMasalar = filtered.filter(t => tableOrders(t.id).length === 0);
 
   return (
@@ -239,12 +261,22 @@ export default function TablesPage() {
       <Bildirim/>
       {/* Pencere acikken (klavye) bildirim ustte cikar: altta klavyenin arkasinda kalirdi. */}
       {hata && <Bildirim tur="hata" konum={(walkinOpen || editTable) ? "ust" : "alt"} metin={hata.m} key={hata.n}/>}
+      {nip ? (
+      <div className="nip-servis-ust">
+        <h1>Servis</h1>
+        <button type="button" aria-label="Diğer işlemler" aria-expanded={diger}
+          onClick={() => setDiger(v => !v)}>{diger ? "Kapat" : "•••"}</button>
+      </div>
+
+      ) : (
       <div style={{marginBottom:14}}>
         <div style={{fontSize:24,fontWeight:800,color:"#F0EDE8",letterSpacing:"-0.4px"}}>Masalar</div>
         <div style={{fontSize:11,color:"#8A8580",letterSpacing:"1.5px",fontWeight:700,marginTop:3,textTransform:"uppercase"}}>
           {occupiedCount}/{tables.length} dolu{acikToplam > 0 ? " · " + tl(acikToplam) : ""}
         </div>
       </div>
+
+      )}
 
       {yukHata && (
         <div role="alert" style={{display:"flex",alignItems:"center",gap:10,background:"#1A1A1A",border:"1px solid #C87A6A",borderRadius:12,padding:"10px 14px",fontSize:13,marginBottom:12}}>
@@ -254,9 +286,46 @@ export default function TablesPage() {
         </div>
       )}
 
-      {/* Haftalik lig, tek satir: herkesin ilk actigi ekran burasi. Dokununca
-          acilir; part-time'in Vardiyam sayfasi yok, ligi buradan gorur. */}
-      <HaftalikLig compact />
+      {nip && <>
+      <div className="nip-servis-kisayol">
+        <button className="nip-yeni" onClick={() => misafirAc()} disabled={aciliyor}>
+          <span>{aciliyor ? "Açılıyor…" : "Yeni sipariş"}</span>
+          <Ikon ad="ekle" boy={22}/>
+        </button>
+        <button onClick={() => navigate("/orders")}>
+          Açık hesaplar <span>{yukHata ? "—" : orders.length}</span>
+        </button>
+        {staffUser?.role !== "parttime" && staffUser?.role !== "viewer" && (
+          <button onClick={() => navigate("/kitchen")}>
+            Hazırlananlar <Ikon ad="mutfak" boy={20}/>
+          </button>
+        )}
+        <button onClick={() => navigate("/payment")}>
+          Kasa <Ikon ad="kasa" boy={20}/>
+        </button>
+      </div>
+
+      <div className="nip-servis-alt">
+        <button onClick={() => { setWalkinName(""); setSecilenUye(null); setWalkinOpen(true); }} disabled={aciliyor}>
+          <Ikon ad="kisi" boy={17}/> İsim / Üye
+        </button>
+        <span>Misafir {sonrakiMisafir}</span>
+      </div>
+
+      {sonHesap && (
+        <button className="nip-son-hesap" onClick={() => navigate("/orders/" + sonHesap.id)}>
+          <span>
+            <small>Son açık hesap</small>
+            <b>{[sonMasa?.name, sonHesap.customer_name].filter(Boolean).join(" · ") || "Misafir"}</b>
+            <small>{sonHesap.sonUrun}</small>
+          </span>
+          <span><b>{tl(sonHesap.kalan)}</b><small>Kalan</small></span>
+        </button>
+      )}
+
+      </>}
+
+      {(!nip || diger) && <HaftalikLig compact />}
 
       {/* Gece kapanis karti: 21:00-07:00, kasa sayilmamissa. Hizli odeme
           siparis ekranina gelince kasa ekranina ugranmayabiliyor. */}
@@ -268,7 +337,7 @@ export default function TablesPage() {
 
       {/* PARTI DUGMESI. Acikken belirgin, kapaliyken sakin bir satir —
           gece 22:00'de aranan sey bu, gunduz gozu tirmalamasin. */}
-      {parti && ozellik("parti") && (
+      {parti && (!nip || parti.aktif || diger) && ozellik("parti") && (
         <div onClick={partiDegistir} style={{
           display:"flex",alignItems:"center",gap:11,cursor:partiBusy?"default":"pointer",
           padding:"12px 14px",borderRadius:12,marginBottom:12,opacity:partiBusy?0.6:1,
@@ -297,6 +366,7 @@ export default function TablesPage() {
         </div>
       )}
 
+      {!nip && <>
       {/* Sik olan is solda ve tek dokunus. Isim yazmak istege bagli bir yan
           yol — tezgahta sira varken klavye acilmiyor. */}
       <div style={{display:"flex",gap:8,marginBottom:16}}>
@@ -308,6 +378,12 @@ export default function TablesPage() {
         </button>
       </div>
 
+      </>}
+
+      <MasaPaneli className={nip ? "nip-masa-panel" : undefined}>
+        {nip && <summary>
+          Masalar <span>{occupiedCount}/{tables.length} dolu{acikToplam > 0 ? " · " + tl(acikToplam) + " kalan" : ""}</span>
+        </summary>}
       <div style={{display:"flex",gap:8,marginBottom:16,overflowX:"auto"}}>
         {[["all","TÜMÜ"],["dis","DIŞ"],["cam","ÖN CAM"],["cowork","CO-WORK"]].map(([k,l]) => (
           <button key={k} onClick={() => setFilter(k)} aria-pressed={filter === k} style={{padding:"0 16px",minHeight:44,border:"none",borderRadius:22,fontSize:13,fontWeight:700,letterSpacing:"0.5px",background:filter===k?"#FFFFFF":"#222",color:filter===k?"#000":"#A8A39C",cursor:"pointer",whiteSpace:"nowrap",flexShrink:0}}>{l}</button>
@@ -353,7 +429,7 @@ export default function TablesPage() {
                         style={{display:"flex",justifyContent:"space-between",alignItems:"center",background:"#0C0C0C",
                                 border:"1px solid #2A2A2A",borderRadius:8,padding:"10px 12px",cursor:"pointer"}}>
                         <span style={{fontSize:13,fontWeight:700,color:"#F0EDE8",flex:1,minWidth:0,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{o.customer_name || "İsimsiz"}</span>
-                        <span style={{fontSize:13,fontWeight:800,fontVariantNumeric:"tabular-nums"}}>{tl(o.total)}</span>
+                        <span style={{fontSize:13,fontWeight:800,fontVariantNumeric:"tabular-nums"}}>{tl(o.kalan)}</span>
                         <button onClick={(e) => { e.stopPropagation(); ekleGit(o.id); }} aria-label={"Ürün ekle: " + (o.customer_name || "İsimsiz")} title="Ürün ekle"
                           style={{width:44,height:44,marginLeft:8,flexShrink:0,background:"#FFFFFF",color:"#000",border:"none",borderRadius:"50%",cursor:"pointer",
                                   display:"flex",alignItems:"center",justifyContent:"center",fontFamily:"inherit"}}>
@@ -398,6 +474,8 @@ export default function TablesPage() {
           </div>
         </>
       )}
+
+      </MasaPaneli>
 
       {walkinOpen && (
         <div onClick={() => setWalkinOpen(false)} style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.7)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:100,padding:20}}>
