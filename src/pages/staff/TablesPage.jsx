@@ -14,7 +14,9 @@ import Bildirim, { useSonListe } from "../../components/Bildirim.jsx";
 import { misafirHesapAc } from "../../lib/misafirHesap.js";
 import { useCanliYenile } from "../../lib/canliYenile.js";
 import { tl, sure } from "../../lib/para.js";
-import { SERVIS_KALEMLERI, servisHesap, enSonOnce } from "./servisHesap.js";
+import { BorcTahsilPenceresi, BorcEkstrePenceresi } from "../../components/BorcTahsil.jsx";
+import KitchenPage from "./KitchenPage.jsx";
+import { SERVIS_KALEMLERI, servisHesap, enSonOnce, aramaMetni } from "./servisHesap.js";
 import "./ServiceHub.css";
 import { personelHata } from "../../lib/errorText.js";
 
@@ -27,6 +29,39 @@ export default function TablesPage() {
   const navigate = useNavigate();
   const { staffUser } = useAuth();
   const [diger, setDiger] = useState(false);
+  const [sekme, setSekme] = useState("acik");
+  const [ara, setAra] = useState("");
+  const mutfakIzni = !["viewer", "parttime"].includes(staffUser?.role);
+  const [borclar, setBorclar] = useState(null);
+  const [borcHata, setBorcHata] = useState(false);
+  const [borcKisi, setBorcKisi] = useState(null);
+  const [tahsil, setTahsil] = useState(false);
+  const [borcMesaj, setBorcMesaj] = useState(null);
+  const borcNo = useRef(0);
+  const borcYukle = async () => {
+    if (!nip || !ozellik("uyeBorc")) return;
+    const no = ++borcNo.current;
+    const {data, error} = await supabase.rpc("nip_borclular");
+    if (no !== borcNo.current) return;
+    setBorcHata(!!error);
+    if (!error) setBorclar((data || []).filter(b => Number(b.bakiye) > 0.005));
+  };
+  useEffect(() => {
+    if (!nip || !ozellik("uyeBorc")) return;
+    borcYukle();
+    const yenile = () => {if (document.visibilityState === "visible") borcYukle();};
+    document.addEventListener("visibilitychange", yenile);
+    const timer = setInterval(yenile, 60000);
+    return () => {
+      ++borcNo.current;
+      document.removeEventListener("visibilitychange", yenile);
+      clearInterval(timer);
+    };
+  }, [staffUser?.id]);
+  const sekmeAc = hedef => {
+    setAra(""); setDiger(false); setSekme(hedef);
+    if (hedef === "borc") borcYukle();
+  };
   const [tables, setTables] = useState([]);
   const [orders, setOrders]  = useState([]);
   const [loading, setLoading] = useState(true);
@@ -252,8 +287,18 @@ export default function TablesPage() {
       });
     }
   });
-  const sonHesap = orders.find(o => kalemAdedi(o) > 0);
-  const sonMasa = sonHesap && tables.find(t => t.id === sonHesap.table_id);
+  const masaAdlari = new Map(tables.map(t => [t.id, t.name]));
+  const nerede = (o) => [masaAdlari.get(o.table_id), o.customer_name].filter(Boolean).join(" · ") || "Misafir";
+  const aranan = aramaMetni(ara);
+  const bulunan = nip && sekme === "acik" ? orders.filter(o => !aranan ||
+    aramaMetni(nerede(o)).includes(aranan) ||
+    o.order_items?.some(it => aramaMetni(it.product_name).includes(aranan))) : [];
+  const kisiler = (borclar || []).filter(b => !aranan || aramaMetni(b.ad).includes(aranan));
+  const kisiKapat = () => {setTahsil(false); setBorcKisi(null);};
+  const arama = etiket => <label className="nip-servis-ara">
+    <Ikon ad="ara" boy={17}/>
+    <input type="search" aria-label={etiket} placeholder={etiket} value={ara} onChange={e=>setAra(e.target.value)}/>
+  </label>;
   const bosMasalar = filtered.filter(t => tableOrders(t.id).length === 0);
 
   return (
@@ -263,7 +308,7 @@ export default function TablesPage() {
       {hata && <Bildirim tur="hata" konum={(walkinOpen || editTable) ? "ust" : "alt"} metin={hata.m} key={hata.n}/>}
       {nip ? (
       <div className="nip-servis-ust">
-        <h1>Servis</h1>
+        <h1>Sipariş</h1>
         <button type="button" aria-label="Diğer işlemler" aria-expanded={diger}
           onClick={() => setDiger(v => !v)}>{diger ? "Kapat" : "•••"}</button>
       </div>
@@ -286,54 +331,21 @@ export default function TablesPage() {
         </div>
       )}
 
-      {nip && <>
-      <div className="nip-servis-kisayol">
-        <button className="nip-yeni" onClick={() => misafirAc()} disabled={aciliyor}>
-          <span>{aciliyor ? "Açılıyor…" : "Yeni sipariş"}</span>
-          <Ikon ad="ekle" boy={22}/>
-        </button>
-        <button onClick={() => navigate("/orders")}>
-          Açık hesaplar <span>{yukHata ? "—" : orders.length}</span>
-        </button>
-        {staffUser?.role !== "parttime" && staffUser?.role !== "viewer" && (
-          <button onClick={() => navigate("/kitchen")}>
-            Hazırlananlar <Ikon ad="mutfak" boy={20}/>
-          </button>
-        )}
-        <button onClick={() => navigate("/payment")}>
-          Kasa <Ikon ad="kasa" boy={20}/>
-        </button>
-      </div>
-
-      <div className="nip-servis-alt">
-        <button onClick={() => { setWalkinName(""); setSecilenUye(null); setWalkinOpen(true); }} disabled={aciliyor}>
-          <Ikon ad="kisi" boy={17}/> İsim / Üye
-        </button>
-        <span>Misafir {sonrakiMisafir}</span>
-      </div>
-
-      {sonHesap && (
-        <button className="nip-son-hesap" onClick={() => navigate("/orders/" + sonHesap.id)}>
-          <span>
-            <small>Son açık hesap</small>
-            <b>{[sonMasa?.name, sonHesap.customer_name].filter(Boolean).join(" · ") || "Misafir"}</b>
-            <small>{sonHesap.sonUrun}</small>
-          </span>
-          <span><b>{tl(sonHesap.kalan)}</b><small>Kalan</small></span>
-        </button>
+      {nip && diger && (
+        <div className="nip-servis-kisayol">
+          <button onClick={() => navigate("/orders")}>Sipariş geçmişi <Ikon ad="sag" boy={17}/></button>
+          <button onClick={() => navigate("/payment")}>Ödemeler <Ikon ad="sag" boy={17}/></button>
+        </div>
       )}
-
-      </>}
-
       {(!nip || diger) && <HaftalikLig compact />}
 
       {/* Gece kapanis karti: 21:00-07:00, kasa sayilmamissa. Hizli odeme
           siparis ekranina gelince kasa ekranina ugranmayabiliyor. */}
-      <KasaSayKarti/>
+      {(!nip || diger) && <KasaSayKarti/>}
 
       {/* Telegram'i bagli olmayan personel (cogu part-time) QR siparisini
           kacirmasin: baglanti kutusu burada da cikar, baglaninca kaybolur. */}
-      <TelegramBagla style={{marginBottom:12}}/>
+      {(!nip || diger) && <TelegramBagla style={{marginBottom:12}}/>}
 
       {/* PARTI DUGMESI. Acikken belirgin, kapaliyken sakin bir satir —
           gece 22:00'de aranan sey bu, gunduz gozu tirmalamasin. */}
@@ -380,7 +392,99 @@ export default function TablesPage() {
 
       </>}
 
-      <MasaPaneli className={nip ? "nip-masa-panel" : undefined}>
+      {nip && <section className="nip-servis" aria-label="Servis">
+        {sekme === "borc" ? <>
+          <button className="nip-link" onClick={() => sekmeAc("acik")}><Ikon ad="oksol" boy={17}/>Açık hesaplara dön</button>
+          <div className="nip-servis-ozet">
+            <strong>Borçlular {borclar && !borcHata ? borclar.length : ""}</strong>
+            {borclar && !borcHata && <strong>{tl(borclar.reduce((n,b)=>n+Number(b.bakiye),0))}</strong>}
+          </div>
+          {arama("Borçlu ara")}
+          {borcHata ? <button role="alert" className="nip-link" onClick={borcYukle}>Borçlar alınamadı · Tekrar dene</button>
+          : !borclar ? <p role="status">Yükleniyor…</p> : !kisiler.length ? <p>{aranan ? "Eşleşen kişi yok." : "Açık borç yok."}</p>
+          : <div className="nip-hesaplar">{kisiler.map(b => {
+            const kisi = {id:b.customer_id,ad:b.ad,telefon:b.telefon,bakiye:Number(b.bakiye)};
+            return <div className="nip-adisyon" key={b.customer_id}>
+              <button className="nip-ad" onClick={()=>setBorcKisi(kisi)}>
+                <b>{b.ad}</b><small>Borç dökümü</small>
+              </button>
+              <button className="nip-ode" onClick={()=>{setBorcKisi(kisi);setTahsil(true);}} aria-label={b.ad+" · "+tl(b.bakiye)+" borç tahsil et"}>
+                <b>{tl(b.bakiye)}</b><small>Tahsil et</small>
+              </button>
+            </div>;
+          })}</div>}
+          <button className="nip-link" onClick={()=>navigate("/payment")}>Tüm ödeme işlemleri <Ikon ad="sag" boy={15}/></button>
+          {borcKisi && (tahsil
+            ? <BorcTahsilPenceresi kisi={borcKisi} onKapat={kisiKapat} onBitti={({kalan,tutar,yontem})=>{
+                setBorcMesaj({id:Date.now(),metin:borcKisi.ad+" · "+tl(tutar)+(yontem==="af"?" silindi. ":" alındı. ")+(kalan>0.005?tl(kalan)+" kaldı.":"Borç kapandı.")});
+                kisiKapat();setBorclar(null);borcYukle();
+              }}/>
+            : <BorcEkstrePenceresi kisi={borcKisi} onKapat={kisiKapat} onDegisti={borcYukle}/>)}
+          {borcMesaj && <Bildirim metin={borcMesaj.metin} key={borcMesaj.id}/>}
+        </> : <>
+          <div className="nip-servis-kisayol">
+            <button className="nip-yeni" onClick={() => misafirAc()} disabled={aciliyor}>
+              <Ikon ad="ekle" boy={20}/>{aciliyor ? "Açılıyor…" : "Yeni sipariş"}
+            </button>
+            <button onClick={() => { setWalkinName(""); setSecilenUye(null); setWalkinOpen(true); }} disabled={aciliyor}>
+              <Ikon ad="kisi" boy={17}/> İsim / Üye
+            </button>
+          </div>
+          <div className="nip-sekmeler" role="group" aria-label="Sipariş görünümü">
+            <button onClick={() => sekmeAc("acik")} aria-pressed={sekme==="acik"}>Açık hesaplar <span>{yukHata ? "—" : orders.length}</span></button>
+            <button onClick={() => sekmeAc("bos")} aria-pressed={sekme==="bos"}>Boş <span>{yukHata ? "—" : tables.length-occupiedCount}</span></button>
+            {mutfakIzni && <button onClick={() => sekmeAc("mutfak")} aria-pressed={sekme==="mutfak"}>Mutfak</button>}
+          </div>
+          {sekme === "acik" && <>
+            {arama("Masa, isim veya ürün ara")}
+            <div className="nip-servis-ozet">
+              <span>Kalan <b>{yukHata ? "—" : tl(acikToplam)}</b></span>
+              {ozellik("uyeBorc") && <button className="nip-link" onClick={() => sekmeAc("borc")}>
+                Borçlular {borclar && !borcHata ? borclar.length : "—"}<Ikon ad="sag" boy={14}/>
+              </button>}
+            </div>
+            <div className="nip-hesaplar">
+              {bulunan.map(o => {
+                const ad = nerede(o);
+                const eski = Date.now()-Date.parse(o.created_at) > 12*3600000;
+                const not = [o.bolundu ? "Kısmi" : "", sure(o.created_at)+(eski ? " açık" : ""), o.sonUrun].filter(Boolean).join(" · ");
+                return <div key={o.id} className="nip-adisyon">
+                  <button className="nip-ad" onClick={() => navigate("/orders/"+o.id)}>
+                    <b>{ad}</b>
+                    <small className={eski || o.bolundu ? "nip-eski" : undefined}>{not}</small>
+                  </button>
+                  <button className="nip-ode" aria-label={ad+" · "+(o.kalan>0?"Ödeme "+tl(o.kalan):"Adisyon")}
+                      onClick={() => navigate(o.kalan>0 ? "/payment?order="+o.id : "/orders/"+o.id)}>
+                    <b>{tl(o.kalan)}</b><small>{o.kalan>0 ? "Ödeme" : "Adisyon"}</small>
+                  </button>
+                  <button className="nip-ekle" disabled={aciliyor} aria-label={ad+" için ürün ekle"} onClick={() => ekleGit(o.id)}>
+                    <Ikon ad="ekle" boy={21}/>
+                  </button>
+                </div>;
+              })}
+              {!bulunan.length && !yukHata && <p>{aranan ? "Eşleşen hesap yok." : "Açık hesap yok."}</p>}
+            </div>
+          </>}
+          {sekme==="bos" && <div className="nip-bos">
+            <div className="nip-bolge" role="group" aria-label="Masa bölgesi">
+              {[["all","Tümü"],["dis","Dış"],["cam","Ön cam"],["cowork","Co-work"]].map(([k,l])=>
+                <button key={k} aria-pressed={filter===k} onClick={()=>setFilter(k)}>{l}</button>)}
+            </div>
+            <div className="nip-servis-kisayol">{bosMasalar.map(t=>
+              <button key={t.id} disabled={aciliyor || yukHata} onClick={()=>openOrderForTable(t)}>
+                {t.name}<Ikon ad="ekle" boy={17}/>
+              </button>)}</div>
+            {filtered.filter(t=>t.shared && tableHasOpenOrder(t.id)).map(t=>
+              <button className="nip-link" key={t.id} disabled={aciliyor || yukHata} onClick={()=>openOrderForTable(t)}>
+                <Ikon ad="ekle" boy={17}/>{t.name} · Yeni kişi
+              </button>)}
+            {!bosMasalar.length && !yukHata && <p>Burada boş masa yok.</p>}
+          </div>}
+          {sekme==="mutfak" && mutfakIzni && <KitchenPage/>}
+        </>}
+      </section>}
+
+      {(!nip || diger) && <MasaPaneli className={nip ? "nip-masa-panel" : undefined}>
         {nip && <summary>
           Masalar <span>{occupiedCount}/{tables.length} dolu{acikToplam > 0 ? " · " + tl(acikToplam) + " kalan" : ""}</span>
         </summary>}
@@ -406,7 +510,7 @@ export default function TablesPage() {
                   style={{background:"#1A1A1A",border:"1px solid #2A2A2A",borderRadius:12,
                           padding:"13px 15px",cursor:"pointer",display:"flex",alignItems:"center",gap:12}}>
                   <div style={{flex:1,minWidth:0}}>
-                    {s.magaza && <div style={{display:"inline-block",background:s.magaza==="doner"?"#FFFFFF":"#222222",color:s.magaza==="doner"?"#000":"#F0EDE8",padding:"2px 8px",borderRadius:6,fontSize:12,fontWeight:600,letterSpacing:"0.2px",marginBottom:4}}>{s.magaza==="doner"?"DÖNER":"PARIS"}</div>}
+                    {s.magaza && <div style={{display:"inline-block",background:s.magaza==="doner"?"#FFFFFF":"#222222",color:s.magaza==="doner"?"#000":"#F0EDE8",padding:"2px 8px",borderRadius:6,fontSize:12,fontWeight:600,letterSpacing:"0.2px",marginBottom:4}}>{s.magaza==="doner"?"MUTFAK":"PARIS"}</div>}
                     <div style={{fontSize:17,fontWeight:800,color:"#F0EDE8",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{s.ad}</div>
                     <div style={{fontSize:12,color:"#888",marginTop:3,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{s.alt}</div>
                   </div>
@@ -475,7 +579,7 @@ export default function TablesPage() {
         </>
       )}
 
-      </MasaPaneli>
+      </MasaPaneli>}
 
       {walkinOpen && (
         <div onClick={() => setWalkinOpen(false)} style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.7)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:100,padding:20}}>

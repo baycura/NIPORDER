@@ -30,7 +30,9 @@ import MembersPage from "./pages/manager/MembersPage.jsx";
 import SettingsPage from "./pages/manager/SettingsPage.jsx";
 import MenuMgmtPage from "./pages/manager/MenuMgmtPage.jsx";
 import PartyMenuPage from "./pages/manager/PartyMenuPage.jsx";
-import TasksPage from "./pages/manager/TasksPage.jsx";
+import ServiceTasks from "./components/ServiceTasks.jsx";
+import ServiceToday from "./pages/staff/ServiceToday.jsx";
+import ServiceReports from "./pages/manager/ServiceReports.jsx";
 import ContentPage from "./pages/manager/ContentPage.jsx";
 import PollsPage from "./pages/manager/PollsPage.jsx";
 import RidesPage from "./pages/manager/RidesPage.jsx";
@@ -58,7 +60,7 @@ function PrivateRoute({ children, managerOnly = false, adminOnly = false, allowV
     </div>
   );
   if (!session || !staffUser) return (<Navigate to="/login" replace />);
-  const home = isViewer ? "/reports" : "/tables";
+  const home = isViewer ? "/hub" : "/tables";
   if (adminOnly && !isAdmin && !(allowViewer && isViewer)) return (<Navigate to={home} replace />);
   // yetki: yonetici olmayana bu sayfayi acan ek yetki (staff.yetkiler). Sayfa
   // kendi icinde dar gorunume gecer (MenuMgmtPage: yalniz urun ekle + fiyat).
@@ -70,9 +72,8 @@ function PrivateRoute({ children, managerOnly = false, adminOnly = false, allowV
 }
 
 function AppRoutes() {
-  const { session, staffUser, isKitchen, isCashier, isViewer, isManager } = useAuth();
-  // Yonetici/sahip girince "Bugun"e duser; digerleri eski aliskanliginda
-  const defaultRoute = isViewer ? "/reports" : isManager ? "/today" : isKitchen ? "/kitchen" : isCashier ? "/payment" : "/tables";
+  const { session, staffUser, isKitchen, isViewer } = useAuth();
+  const defaultRoute = isViewer ? "/hub" : isKitchen ? "/kitchen" : "/today";
   return (
     <Routes>
       <Route path="/login" element={session && staffUser ? (<Navigate to={defaultRoute} replace />) : (<LoginPage />)}/>
@@ -89,7 +90,7 @@ function AppRoutes() {
         <Route path="kitchen"          element={<PrivateRoute deny={["viewer","parttime"]}><KitchenPage /></PrivateRoute>} />
         <Route path="payment"          element={<PrivateRoute deny={["viewer"]}><PaymentPage /></PrivateRoute>} />
         <Route path="cash-count"       element={<PrivateRoute deny={["viewer","kitchen"]}><CashCountPage /></PrivateRoute>} />
-        <Route path="cash-history"     element={<PrivateRoute managerOnly><CashCountsPage /></PrivateRoute>} />
+        <Route path="cash-history"     element={<PrivateRoute adminOnly><CashCountsPage /></PrivateRoute>} />
         <Route path="stock"            element={<PrivateRoute deny={["parttime"]}><StockViewPage /></PrivateRoute>} />
         <Route path="myshift"          element={<PrivateRoute deny={["viewer"]}><MyShiftPage /></PrivateRoute>} />
         <Route path="stock-mgmt"       element={<PrivateRoute managerOnly><StockMgmtPage /></PrivateRoute>} />
@@ -101,15 +102,15 @@ function AppRoutes() {
         <Route path="happy-hour"       element={<PrivateRoute managerOnly><HappyHourPage /></PrivateRoute>} />
         <Route path="category-schedule" element={<PrivateRoute managerOnly><CategorySchedulePage /></PrivateRoute>} />
         <Route path="qr-codes" element={<PrivateRoute managerOnly><QRCodesPage /></PrivateRoute>} />
-        <Route path="tasks" element={<PrivateRoute deny={["viewer","parttime"]}><TasksPage /></PrivateRoute>} />
-        <Route path="reports"          element={<PrivateRoute adminOnly allowViewer><ReportsPage /></PrivateRoute>} />
+        <Route path="tasks" element={<PrivateRoute deny={["viewer"]}><ServiceTasks expanded /></PrivateRoute>} />
+        <Route path="reports"          element={<PrivateRoute adminOnly><ServiceReports /></PrivateRoute>} />
         <Route path="profit"           element={<PrivateRoute adminOnly><ProfitPage /></PrivateRoute>} />
         {/* Konsinye: aylik tedarikci hesaplari. Yoneticiler gorur (Ceren, Fatih), "Odendi" yalniz sahip (RPC is_admin). */}
         <Route path="konsinye"         element={<PrivateRoute managerOnly><KonsinyePage /></PrivateRoute>} />
         {/* Satis raporu (adet): sahip ve gozlemci; RPC'ler personel + magaza kapisi koyar */}
-        <Route path="sales"            element={<PrivateRoute adminOnly allowViewer><SalesPage /></PrivateRoute>} />
+        <Route path="sales"            element={<PrivateRoute adminOnly><SalesPage /></PrivateRoute>} />
         <Route path="costs"            element={<PrivateRoute managerOnly><CostsPage /></PrivateRoute>} />
-          <Route path="settlement"       element={<PrivateRoute adminOnly allowViewer><SettlementPage /></PrivateRoute>} />
+          <Route path="settlement"       element={<PrivateRoute adminOnly><SettlementPage /></PrivateRoute>} />
         <Route path="members"          element={<PrivateRoute managerOnly><MembersPage /></PrivateRoute>} />
         {/* Merch sayfasi menuden kaldirilmisti ama adresi aciktti; raf urunlerine yonlenir. */}
         <Route path="merch-mgmt"       element={<Navigate to="/retail" replace />} />
@@ -127,7 +128,9 @@ function AppRoutes() {
         <Route path="invoices"         element={<PrivateRoute deny={["viewer","parttime"]}><InvoicesPage /></PrivateRoute>} />
         <Route path="expenses"         element={<PrivateRoute><ExpensesPage /></PrivateRoute>} />
         <Route path="hub"              element={<PrivateRoute><HubPage /></PrivateRoute>} />
-        <Route path="today"            element={<PrivateRoute managerOnly><TodayPage /></PrivateRoute>} />
+        <Route path="today"            element={<PrivateRoute deny={["viewer","kitchen"]}><ServiceToday /></PrivateRoute>} />
+        <Route path="reports/detail" element={<PrivateRoute adminOnly><ReportsPage /></PrivateRoute>} />
+        <Route path="reports/operations" element={<PrivateRoute adminOnly><TodayPage /></PrivateRoute>} />
         <Route path="shifts"           element={<PrivateRoute adminOnly><ShiftsOverviewPage /></PrivateRoute>} />
         {/* Kim ne kadar indirim yapti: yalniz sahip. RPC icinde de is_admin() var. */}
         <Route path="discounts"        element={<PrivateRoute adminOnly><DiscountsPage /></PrivateRoute>} />

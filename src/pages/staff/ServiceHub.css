@@ -1,55 +1,63 @@
-.nip-servis-ust, .nip-servis-alt, .nip-son-hesap, .nip-servis-kisayol button {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+.nip-servis-ust, .nip-servis-ozet, .nip-adisyon, .nip-servis-ara, .nip-servis-kisayol button, .nip-sekmeler, .nip-bolge, .nip-servis .nip-link {
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
 }
-.nip-servis-ust { margin-bottom: 14px; }
-.nip-servis-ust h1 { margin: 0; color: #f8f8f6; font-size: 30px; letter-spacing: -.04em; }
-.nip-servis-kisayol {
-  display: grid;
-  gap: 9px;
-  grid-template-columns: minmax(0,1fr);
+.nip-servis-ust{margin-bottom:12px}
+.nip-servis-ust h1{margin:0;color:#f8f8f6;font-size:30px;letter-spacing:-.04em}
+.nip-servis-ust button,.nip-servis-kisayol button,.nip-servis :is(.nip-link,.nip-ad,.nip-ode,.nip-ekle),.nip-sekmeler button,.nip-bolge button{
+  min-height:44px;font:inherit;font-weight:630;text-align:left;background:#202322;color:#f6f7f4;padding:10px 14px;
+  border:0;border-radius:13px;touch-action:manipulation;cursor:pointer;
 }
-.nip-servis-ust button, .nip-servis-alt button, .nip-servis-kisayol button, .nip-son-hesap {
-  min-height: 44px;
-  font: inherit;
-  font-weight: 650;
-  text-align: left;
-  background: #202222;
-  color: #f8f8f6;
-  padding: 10px 14px;
-  border: 0;
-  border-radius: 13px;
-  touch-action: manipulation;
-  cursor: pointer;
+.nip-servis button:focus-visible,.nip-servis-ust button:focus-visible,.nip-servis-kisayol button:focus-visible{outline:2px solid #d2fa65;outline-offset:-2px}
+.nip-servis button:disabled,.nip-servis-kisayol button:disabled{opacity:.55;cursor:default}
+.nip-servis button:enabled:active,.nip-servis-kisayol button:enabled:active{filter:brightness(1.22)}
+.nip-servis-kisayol{display:grid;gap:8px;grid-template-columns:1.15fr 1fr;margin-bottom:12px}
+.nip-servis-kisayol button{justify-content:center;padding:10px 6px;font-size:15px;min-height:52px;letter-spacing:-.26px}
+.nip-servis-kisayol button.nip-yeni,.nip-adisyon .nip-ekle{background:#d2fa65;color:#101111}
+.nip-servis svg{flex-shrink:0}
+.nip-sekmeler{padding:3px;background:#1c1e1e;border-radius:13px;gap:2px;margin-bottom:10px}
+.nip-sekmeler button,.nip-bolge button{flex:1 0 auto;min-height:44px;text-align:center;font-size:13px;background:none;color:#bfc3c0;padding:7px 6px;border-radius:10px}
+.nip-sekmeler button[aria-pressed="true"],.nip-bolge button[aria-pressed="true"]{background:#363937;color:#fff}
+.nip-sekmeler span{color:#bfc3c0;font-variant-numeric:tabular-nums;font-size:12px}
+.nip-sekmeler [aria-pressed="true"] span{color:#d2fa65}
+.nip-servis-ara{width:100%;min-height:45px;background:#1c1e1e;padding:0 12px;gap:9px;border-radius:13px;color:#aeb3af}
+.nip-servis-ara:focus-within{box-shadow:inset 0 0 0 1px #d2fa65}
+.nip-servis-ara input{flex:1;width:100%;min-width:0;min-height:44px;font:inherit;font-size:16px;background:none;border:none;color:#f6f7f4;outline:none;color-scheme:dark}
+.nip-servis-ara input::placeholder{font-size:14px;color:#aeb3af}
+.nip-servis-ozet{min-height:51px;padding:0 2px;color:#bfc3c0;font-size:14px}
+.nip-servis-ozet b,.nip-servis-ozet strong{font-size:17px;color:#f6f7f4;margin-left:3px;font-variant-numeric:tabular-nums}
+.nip-servis .nip-link{justify-content:center;background:none;color:#d2fa65;padding:5px 2px;gap:5px;font-size:14px}
+.nip-hesaplar{border-radius:15px;background:#1b1d1c;margin-bottom:9px}
+.nip-servis-ara+.nip-hesaplar{margin-top:12px}
+.nip-servis p,.nip-hesaplar p{font-size:14px;text-align:center;padding:24px 8px;color:#bfc3c0}
+.nip-adisyon{padding:4px 12px;gap:8px}
+.nip-adisyon+.nip-adisyon{border-top:1px solid #303331}
+.nip-adisyon .nip-ad,.nip-adisyon .nip-ode{background:none;padding:10px 0;min-height:62px;}
+.nip-adisyon .nip-ad{flex:1;min-width:0;text-align:left}
+.nip-adisyon .nip-ode{text-align:right;padding-inline:4px;font-variant-numeric:tabular-nums}
+.nip-adisyon b,.nip-adisyon small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nip-adisyon b{font-size:16px;letter-spacing:-.28px}
+.nip-adisyon small{font-size:12px;font-weight:470;color:#bfc3c0;margin-top:4px}
+.nip-adisyon .nip-ode small{color:#d2fa65}
+.nip-adisyon .nip-eski{color:#f6c189}
+.nip-adisyon .nip-ekle{display:grid;place-items:center;flex:0 0 44px;width:44px;padding:0;border-radius:50%}
+.nip-bolge{gap:4px;margin:0 0 10px}
+.nip-bolge button{color:#f6f7f4;border-radius:20px}
+.nip-bos .nip-servis-kisayol{grid-template-columns:repeat(2,minmax(0,1fr))}
+.nip-bos .nip-servis-kisayol button{justify-content:space-between;padding-inline:12px;overflow-wrap:anywhere}
+.nip-masa-panel summary{padding:16px 0;font-size:17px;font-weight:700;cursor:pointer}
+.nip-masa-panel summary span{margin-left:6px;font-weight:500;font-size:13px;color:#b9bcba}
+@media(min-width:620px){
+  .nip-servis-kisayol button{min-height:60px;font-size:17px}
+  .nip-adisyon{padding:5px 16px;gap:18px}
+  .nip-adisyon b{font-size:17px}
+  .nip-adisyon small{font-size:13px}
+  .nip-sekmeler button,.nip-bolge button{font-size:15px}
+  .nip-bos .nip-servis-kisayol{grid-template-columns:repeat(auto-fit,minmax(145px,1fr))}
 }
-.nip-servis-kisayol button { padding: 16px; min-height: 66px; font-size: 18px; }
-.nip-servis-kisayol button.nip-yeni { background: #d2fa65; color: #101111; font-size: 20px; }
-.nip-servis-kisayol button:disabled { opacity: .6; }
-.nip-servis-kisayol button:active { filter: brightness(1.2); }
-.nip-servis-kisayol button:not(.nip-yeni) span {
-  padding: 5px 12px;
-  border-radius: 2em;
-  background: #383b38;
-  font-size: 15px;
-}
-.nip-servis-alt { margin: 10px 0 14px; color: #b9bcba; font-size: 14px; }
-.nip-servis-alt button { display: flex; align-items: center; gap: 8px; }
-.nip-son-hesap {
-  width: 100%;
-  padding: 14px 16px;
-  margin-bottom: 15px;
-  border: 1px solid #343635;
-  background: #181919;
-}
-.nip-son-hesap span { display: grid; min-width: 0; gap: 4px; }
-.nip-son-hesap span:last-child { text-align: right; flex-shrink: 0; color: #d2fa65; font-size: 20px; }
-.nip-son-hesap b, .nip-son-hesap small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.nip-son-hesap small { font-weight: 500; color: #b9bcba; font-size: 13px; }
-.nip-masa-panel summary { padding: 16px 0; font-size: 17px; font-weight: 700; cursor: pointer; }
-.nip-masa-panel summary span { margin-left: 6px; font-weight: 500; font-size: 13px; color: #b9bcba; }
-@media (min-width: 620px) {
-  .nip-servis-kisayol { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
-  .nip-servis-kisayol button { min-height: 86px; }
+@media(max-width:365px){
+  .nip-servis-kisayol button{font-size:14px;gap:5px}
+  .nip-sekmeler button,.nip-bolge button{font-size:12px;padding-inline:3px}
+  .nip-adisyon{gap:5px;padding-inline:9px}
+  .nip-adisyon b{font-size:15px}
+  .nip-servis .nip-link{font-size:13px}
 }

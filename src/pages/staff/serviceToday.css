@@ -1,0 +1,64 @@
+.nip-day,.nip-reports{max-width:990px;margin:auto;color:#f5f6f2;font:15px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;--lime:#d2fa65;--muted:#b5bcb8;--surface:#1c1e1e}
+.nip-day *,.nip-reports *{box-sizing:border-box}
+.nip-day a,.nip-reports a{color:inherit;text-decoration:none}
+.nip-day>header,.nip-cash-title,.nip-day-summary>div,.nip-day-cost,.nip-roster summary,.nip-week,.nip-report-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.nip-day>header{margin-bottom:13px}
+.nip-day>header span,.nip-day-summary>div,.nip-day small,.nip-day-cost,.nip-roster summary{font-size:13px;color:var(--muted)}
+.nip-day h1,.nip-reports h1{font-size:30px;line-height:1.14;letter-spacing:-1.2px;font-weight:720;margin:0}
+.nip-day-grid{display:grid;grid-template-columns:1fr;gap:5px}
+.nip-day-grid>div{min-width:0}
+.nip-day-summary,.nip-day-links,.nip-roster,.nip-r-card,.nip-retry{background:var(--surface);border-radius:15px}
+.nip-day-summary,.nip-r-card,.nip-retry{padding:13px 16px}
+.nip-day-summary{margin-bottom:6px}
+.nip-day-summary a,.nip-day-cost a,.nip-roster a,.nip-retry button{color:var(--lime);display:inline-flex;align-items:center;font-size:13px;font-weight:620;gap:4px;min-height:44px}
+.nip-day-summary a{margin-block:-13px}
+.nip-day-summary strong,.nip-r-card strong{display:block;font-size:clamp(28px,8vw,36px);letter-spacing:-1.3px;line-height:1.17;margin:4px 0 8px;font-weight:720;overflow-wrap:anywhere}
+.nip-day-money>span{display:flex;flex:1;flex-wrap:wrap;gap:0 6px;align-items:baseline;min-width:0}
+.nip-day-money span+span{border-left:1px solid #383b39;padding-left:12px}
+.nip-day-money b{font-size:16px;color:#f5f6f2;overflow-wrap:anywhere;letter-spacing:-.25px}
+.nip-cash-title{min-height:42px}
+.nip-cash-title h2,.nip-day .st-head h3{font-size:18px;letter-spacing:-.48px;font-weight:690;margin:0}
+.nip-cash-title span{font-size:12px;background:#303925;color:var(--lime);font-weight:650;border-radius:8px;padding:4px 8px}
+.nip-cash-link{display:flex;align-items:center;gap:11px;min-height:59px;padding:10px 13px}
+.nip-cash-link+ .nip-cash-link,.nip-week+.nip-week,.nip-report-row+.nip-report-row{border-top:1px solid #353836}
+.nip-cash-link div{flex:1}
+.nip-cash-link>span{background:#292d2b;border-radius:11px;display:grid;width:33px;height:33px;place-items:center}
+.nip-cash-link small{display:block;margin-top:2px;font-size:12px}
+.nip-cash-link b{font-weight:620;font-size:15px;letter-spacing:-.2px}
+.nip-day-cost{margin-top:5px}
+.nip-day-cost a+a{color:var(--muted)}
+.nip-roster{margin-top:10px;padding:0 12px}
+.nip-roster summary{cursor:pointer;list-style:none;min-height:45px;gap:6px}
+.nip-roster summary::-webkit-details-marker{display:none}
+.nip-roster summary span{flex:1;text-align:right;color:#f5f6f2}
+.nip-roster summary small{font-size:12px}
+.nip-roster[open] summary svg{transform:rotate(180deg)}
+.nip-week{display:grid;grid-template-columns:1.2fr 1fr 1fr;font-size:13px;gap:4px;padding:8px 0}
+.nip-week[aria-current]{color:var(--lime);font-weight:650}
+.nip-week small{grid-column:1/-1;font-size:12px}
+.nip-day a:active{opacity:.65}
+.nip-day .nip-retry button,.nip-retry{border:0;background:#242725}
+.nip-retry button{margin-left:7px;border:none;cursor:pointer}
+.nip-report-row{min-height:44px;font-size:14px;padding:6px 0}
+.nip-report-row small{display:block;color:var(--muted)}
+.nip-r-card{margin-top:12px}
+.nip-r-card h2{font-size:17px;margin:0 0 6px}
+.nip-r-tabs{display:flex;gap:4px;background:#202322;padding:4px;border-radius:14px;margin-top:14px}
+.nip-r-tabs button{flex:1;border:0;border-radius:11px;font-family:inherit;background:none;color:#c3c8c4;min-height:44px;cursor:pointer;font-weight:620;font-size:14px}
+.nip-r-tabs button[aria-pressed=true]{background:var(--lime);color:#19200b}
+.nip-r-period{display:flex;margin:8px 0;gap:6px}
+.nip-r-period button{flex:1;min-height:44px;font-family:inherit;font-size:14px;font-weight:600;background:none;border:none;color:var(--muted);cursor:pointer;border-bottom:2px solid transparent}
+.nip-r-period button[aria-pressed=true]{color:var(--lime);border-color:var(--lime)}
+.nip-r-info{font-size:13px;color:var(--muted);margin:6px 0}
+.nip-r-card>a{color:var(--lime)}
+.nip-day button:focus-visible,.nip-day a:focus-visible,.nip-reports :focus-visible{outline:2px solid var(--lime);outline-offset:1px}
+.nip-day .nip-service{font-size:13px;color:var(--muted);min-height:44px;display:flex;align-items:center;gap:6px;padding:0 2px}
+.nip-service span{margin-left:auto;color:#ffd187}
+@media(max-width:355px){.nip-day h1{font-size:26px}.nip-day>header span,.nip-roster summary{font-size:12px}.nip-day-summary{padding:11px 12px}.nip-day-money b{font-size:15px}.nip-day-money span+span{padding-left:6px}.nip-day-money>span{gap:2px}}
+@media(min-width:680px){.nip-day-grid{grid-template-columns:1.1fr 1fr;gap:20px}.nip-day-summary{padding:20px}.nip-cash-title{min-height:38px}.nip-day>header{margin:4px 0 18px}.nip-cash-link{min-height:68px}.nip-reports{max-width:750px}}
+
+.nip-ops summary{cursor:pointer;list-style:none}
+.nip-ops summary::-webkit-details-marker{display:none}
+.nip-ops a{display:flex;justify-content:space-between;align-items:center;min-height:45px;color:var(--muted);padding:0 12px;border-top:1px solid #323533;font-size:14px}
+.nip-ops b{color:var(--lime);font-weight:600}
+.nip-ops[open]{padding:0 6px;border-radius:13px;background:var(--surface)}

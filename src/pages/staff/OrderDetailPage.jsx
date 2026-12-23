@@ -1017,7 +1017,7 @@ export default function OrderDetailPage() {
 
       <div style={{marginBottom:14}}>
         <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
-          {order.stores?.slug && <span style={{display:"inline-block",background:order.stores.slug==="doner"?"#FFFFFF":"#222222",color:order.stores.slug==="doner"?"#000":"#F0EDE8",padding:"3px 10px",borderRadius:6,fontSize:12,fontWeight:600,letterSpacing:"0.2px"}}>{order.stores.slug==="doner"?"DÖNER":"PARIS"}</span>}
+          {order.stores?.slug && <span style={{display:"inline-block",background:order.stores.slug==="doner"?"#FFFFFF":"#222222",color:order.stores.slug==="doner"?"#000":"#F0EDE8",padding:"3px 10px",borderRadius:6,fontSize:12,fontWeight:600,letterSpacing:"0.2px"}}>{order.stores.slug==="doner"?"MUTFAK":"PARIS"}</span>}
           {where ? (
             <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
               <div style={{fontSize:24,fontWeight:800}}>{where}</div>
@@ -1258,8 +1258,8 @@ export default function OrderDetailPage() {
           <div onClick={e => e.stopPropagation()}
             style={{background:"#161616",border:"1px solid #2A2A2A",borderBottom:"none",borderRadius:"16px 16px 0 0",width:"100%",maxWidth:sayfaEni,
                     maxHeight:"88vh",display:"flex",flexDirection:"column",color:"#F0EDE8",fontFamily:cv}}>
-            <div style={{display:"flex",alignItems:"center",gap:10,padding:"12px 14px",borderBottom:"1px solid #2A2A2A",flexShrink:0}}>
-              <div style={{flex:1,minWidth:0}}>
+            <div style={{display:"flex",alignItems:"center",flexWrap:"wrap",gap:10,padding:"12px 14px",borderBottom:"1px solid #2A2A2A",flexShrink:0}}>
+              <div style={{flex:PROFIL==="nip" ? "1 1 190px" : 1,minWidth:0}}>
                 <div style={{fontSize:15,fontWeight:800,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>
                   {where || order.customer_name || "Hesap"} · {totalItems} ürün · {tl(order.total)}
                 </div>
@@ -1267,10 +1267,18 @@ export default function OrderDetailPage() {
                   Üye: {uyeAdi || "—"}{order.customer_id && ozelFiyatSayisi > 0 ? " · " + ozelFiyatSayisi + " özel fiyat" : ""}{kapali ? " · " + buyuk(HESAP_DURUM[order.status] || order.status) : ""}
                 </div>
               </div>
-              <button onClick={kapat}
-                style={{flexShrink:0,minHeight:44,padding:"0 14px",background:"#FFFFFF",color:"#000",border:"none",borderRadius:10,fontSize:13,fontWeight:800,cursor:"pointer",fontFamily:"inherit",display:"inline-flex",alignItems:"center",gap:5}}>
-                <Ikon ad="onay" boy={14}/>Bitti
-              </button>
+              <div style={{display:"flex",gap:8,flex:PROFIL==="nip" ? "1 1 245px" : "0 0 auto",maxWidth:320,marginLeft:"auto"}}>
+                {PROFIL==="nip" && (
+                  <button type="button" onClick={() => setKlasik(false)}
+                    style={{flex:1,minWidth:0,minHeight:44,padding:"0 10px",background:"#242B1E",color:"#D2FA65",border:"1px solid #D2FA65",borderRadius:10,fontSize:13,fontWeight:700,cursor:"pointer",fontFamily:"inherit",display:"inline-flex",alignItems:"center",justifyContent:"center",gap:5}}>
+                    <Ikon ad="oksol" boy={16}/>Hızlı görünüme dön
+                  </button>
+                )}
+                <button onClick={kapat}
+                  style={{flexShrink:0,minHeight:44,padding:"0 14px",background:"#FFFFFF",color:"#000",border:"none",borderRadius:10,fontSize:13,fontWeight:800,cursor:"pointer",fontFamily:"inherit",display:"inline-flex",alignItems:"center",gap:5}}>
+                  <Ikon ad="onay" boy={14}/>Bitti
+                </button>
+              </div>
             </div>
             <div style={{flex:1,minHeight:0,overflowY:"auto",overscrollBehavior:"contain",padding:"0 14px 14px",WebkitOverflowScrolling:"touch"}}>
               <UrunSecici

@@ -77,7 +77,7 @@ export default function HubPage() {
 
   return (
     <div style={{ fontFamily: cv, color: "#F0EDE8", maxWidth: 560, margin: "0 auto" }}>
-      <h1 style={{ ...baslikStil, marginBottom: 12 }}>Menü</h1>
+      <h1 style={{ ...baslikStil, marginBottom: 12 }}>Ayarlar</h1>
 
       <div style={{ position: "relative", marginBottom: 16 }}>
         <span style={{ position: "absolute", left: 13, top: "50%", transform: "translateY(-50%)",

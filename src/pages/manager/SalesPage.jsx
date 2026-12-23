@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "../../lib/supabase.js";
 import { useAuth } from "../../contexts/AuthContext.jsx";
+import { PARIS_STORE_ID, DONER_STORE_ID } from "../../lib/stores.js";
 import Ikon from "../../components/Ikon.jsx";
 import { panoyaKopyala } from "../../lib/hakedis.js";
 import { optionsText } from "../../lib/productOptions.js";
@@ -41,6 +42,7 @@ const tarihSaat = (iso) => {
 
 const DONEMLER = [
   { key: "bugun",     label: "Bugün",       aralik: (b) => [b, b] },
+  ...[7,14,30].map(n=>({key:"son"+n,label:n+" gün", aralik:b=>[gunEkle(b,1-n),b]})),
   { key: "dun",       label: "Dün",         aralik: (b) => [gunEkle(b, -1), gunEkle(b, -1)] },
   { key: "hafta",     label: "Bu hafta",    aralik: (b) => [haftaBasi(b), b] },
   { key: "gecenhafta",label: "Geçen hafta", aralik: (b) => { const p = gunEkle(haftaBasi(b), -7); return [p, gunEkle(p, 6)]; } },
@@ -55,11 +57,14 @@ export default function SalesPage() {
   const storeIds = staffUser?.store_ids || [];
   const [stores, setStores] = useState([]);
   const [storeId, setStoreId] = useState(null);
-  const [donem, setDonem] = useState("hafta");
+  const requested = new URLSearchParams(window.location.search);
+  const days=Number(requested.get("days"));
+  const period = [1,7,14,30].includes(days) ? (days===1 ? "bugun":"son"+days) : "hafta";
+  const [donem, setDonem] = useState(period);
   const bugun = isletmeBugun();
   const [ozelBas, setOzelBas] = useState(gunEkle(bugun, -6));
   const [ozelBit, setOzelBit] = useState(bugun);
-  const [aralik, setAralik] = useState(() => [haftaBasi(bugun), bugun]);   // [bas, bit] — sorguya giden
+  const [aralik, setAralik] = useState(() => DONEMLER.find(d=>d.key===period).aralik(bugun));   // [bas, bit] — sorguya giden
   const [secilenGun, setSecilenGun] = useState(null);   // gune dokununca urun listesi o gune iner
   const [urunler, setUrunler] = useState(null);
   const [gunler, setGunler] = useState([]);
@@ -78,9 +83,9 @@ export default function SalesPage() {
   useEffect(() => {
     if (!storeIds.length) return;
     supabase.from("stores").select("id,name,slug").in("id", storeIds).order("slug").then(r => {
-      const list = r.data || [];
+      const list = (r.data || []).map(s => ({...s,name:s.id===PARIS_STORE_ID?"Paris":s.id===DONER_STORE_ID?"Mutfak":s.name})).sort((a,b)=>Number(b.id===PARIS_STORE_ID)-Number(a.id===PARIS_STORE_ID));
       setStores(list);
-      setStoreId(prev => prev || list[0]?.id || null);
+      setStoreId(prev => prev || (requested.get("unit")==="mutfak" && list.some(s=>s.id===DONER_STORE_ID) ? DONER_STORE_ID : list[0]?.id) || null);
     });
   }, [staffUser?.id]);
 
@@ -312,7 +317,7 @@ export default function SalesPage() {
 
       {stores.length > 1 && (
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 14 }}>
-          {stores.map(s => <button key={s.id} onClick={() => setStoreId(s.id)} style={cip(storeId === s.id)}>{s.name}</button>)}
+          {stores.map(s => <button key={s.id} onClick={() => {setSecilenGun(null); setStoreId(s.id);}} style={cip(storeId === s.id)}>{s.name}</button>)}
         </div>
       )}
 
@@ -400,6 +405,7 @@ export default function SalesPage() {
         </button>
       </div>
 
+      {mod === "fis" && <p style={{color:"#bcbfba",fontSize:13}}>Seçili bölümden ürün içeren fişler, diğer bölümdeki ürünler dahil tam tutarıyla gösterilir.</p>}
       {mod === "fis" && (
         fisGunSayisi > 31 ? (
           <div style={{ ...kart, color: C.muted, fontSize: 13, lineHeight: 1.6 }}>

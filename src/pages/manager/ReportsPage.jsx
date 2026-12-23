@@ -5,7 +5,7 @@ import { Link } from "react-router-dom";
 import { supabase } from "../../lib/supabase.js";
 import { useAuth } from "../../contexts/AuthContext.jsx";
 import { businessDayStart, businessDayKey, BUSINESS_HOURS } from "../../lib/businessDay.js";
-import { DONER_STORE_ID, storeLabel } from "../../lib/stores.js";
+import { PARIS_STORE_ID, DONER_STORE_ID, storeLabel } from "../../lib/stores.js";
 import { guncelAy, hakedisRaporu } from "../../lib/hakedis.js";
 import HakedisOzeti from "../../components/HakedisOzeti.jsx";
 import Ikon from "../../components/Ikon.jsx";
@@ -69,7 +69,7 @@ export default function ReportsPage() {
     if (DEMO) { setData(demoData()); setLoading(false); setUpdatedAt(new Date()); return; }
     if (storeIds.length === 0) return;
     supabase.from("stores").select("id,name,slug").in("id", storeIds).then(r => {
-      const list = r.data || [];
+      const list = [...(r.data||[])].sort((a,b)=>Number(b.id===PARIS_STORE_ID)-Number(a.id===PARIS_STORE_ID));
       setStores(list);
       if (list.length > 0 && !selectedStore) setSelectedStore(list[0].id);
     });
@@ -216,7 +216,7 @@ export default function ReportsPage() {
   return (
     <div style={{ fontFamily: cv, maxWidth: 900, margin: "0 auto", color: C.ink }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", flexWrap: "wrap", gap: 8 }}>
-        <h1 style={baslikStil}>Gün Özeti</h1>
+        <h1 style={baslikStil}>İşletme özeti</h1>
         <div style={{ fontSize: 12, color: C.faint }}>
           {new Date().toLocaleDateString("tr-TR", { weekday: "long", day: "numeric", month: "long" })}
           {updatedAt && <> · <span style={{ color: C.muted }}>{updatedAt.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" })}</span></>}
@@ -233,7 +233,7 @@ export default function ReportsPage() {
               color: selectedStore === s.id ? "#000" : C.muted,
               border: `1px solid ${selectedStore === s.id ? C.accent : C.cardLine}`,
             }}>
-              {storeLabel(s.id) !== "—" ? storeLabel(s.id) : s.name}
+              {s.id===PARIS_STORE_ID ? "Kasa grafikleri" : s.id===DONER_STORE_ID ? "Mutfak hakedişi" : s.name}
             </button>
           ))}
         </div>
@@ -254,7 +254,7 @@ export default function ReportsPage() {
           </Link>
           <div style={{ fontSize: 11, color: C.faint, marginTop: 10, lineHeight: 1.6 }}>
             Gün Özeti işletme günüyle (03:00) sayar, hakediş takvim ayıyla; gece satışları iki ekranda farklı güne düşebilir.
-            Bugünün mutfak payı Not in Paris sekmesindeki "Mutfak payı" kartında.
+            Bugünün mutfak payı Kasa grafikleri sekmesindeki "Mutfak payı" kartında.
           </div>
         </div>
       ) : loading ? (

@@ -14,10 +14,19 @@ import { gorunenUnvan } from "../../lib/unvan.js";
 const roleColor = {admin:"#FFFFFF", manager:"#FFFFFF", owner:"#FFFFFF", waiter:"#FFFFFF", kitchen:"#FFFFFF", cashier:"#8A8580", viewer:"#8A8580", parttime:"#8A8580"};
 const cv = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif";
 
-// Duzen: mobilde 5 yuvali rol-bazli alt bar (cekmece yok — her sey MENU
+import { ServiceTaskProvider, useServiceTasks } from "../../components/ServiceTasks.jsx";
+
+// Mobilde rol bazlı alt bar. Diğer araçlar Ayarlar
 // sekmesindeki HubPage'de), masaustunde gruplu akordeon kenar menusu.
 // Menu tanimi tek yerde: src/lib/panelNav.js.
 export default function StaffLayout() {
+  const { staffUser, isAdmin, isViewer } = useAuth();
+  return <ServiceTaskProvider key={staffUser?.id} canManage={isAdmin && !isViewer}><ServiceShell /></ServiceTaskProvider>;
+}
+
+function ServiceShell() {
+  const { count } = useServiceTasks();
+  const taskBadge = count > 0 ? <span aria-label={count + " bekleyen görev"} style={{display:"inline-grid", placeItems:"center", background:"#d2fa65", color:"#161910", fontSize:11, fontWeight:800, borderRadius:12, minWidth:17, height:17, padding:"0 4px"}}>{count > 99 ? "99+" : count}</span> : null;
   const {staffUser, isManager, isAdmin, isViewer, isParttime, isKitchen, yetkiler = [], signOut} = useAuth();
   const navigate = useNavigate();
   const { pathname } = useLocation();
@@ -81,7 +90,7 @@ export default function StaffLayout() {
     else if (s.edge === "R" && dx < -60) navigate(1);
   };
 
-  const sekmeler = altBar({ isManager, isAdmin, isViewer, isParttime });
+  const sekmeler = altBar({ isManager, isAdmin, isViewer, isParttime, isKitchen });
   const gruplar = gorunurGruplar({ role: staffUser?.role, isManager, isAdmin, isViewer, yetkiler });
 
   const linkStyle = (isActive) => ({display:"flex",alignItems:"center",gap:10,padding:"9px 12px",borderRadius:9,textDecoration:"none",background:isActive?"rgba(255,255,255,0.18)":"transparent",color:isActive?"#FFFFFF":"#aaa",fontFamily:cv,fontSize:13.5,fontWeight:isActive?700:500});
@@ -109,12 +118,14 @@ export default function StaffLayout() {
         </div>
       </div>
       <nav style={{padding:"10px 8px",display:"flex",flexDirection:"column",gap:4,flex:1}}>
-        {isManager && !isViewer && (
+        {!isKitchen && !isViewer && (
           <NavLink to="/today" style={({isActive}) => ({...linkStyle(isActive),fontWeight:800})}>
-            <Ikon ad="ev" boy={18}/>Bugün
+            <Ikon ad="ev" boy={18}/>Bugün {taskBadge}
           </NavLink>
         )}
-        {gruplar.map(g => {
+        {!isKitchen && !isViewer && <KenarLink item={sekmeler.find(i => i.to === "/tables")}/>}
+        <KenarLink item={sekmeler.find(i => i.to === "/hub")}/>
+        {(isAdmin || isViewer || isKitchen) && gruplar.map(g => {
           const acik = acikGrup === g.ad;
           return (
             <div key={g.ad}>
@@ -128,7 +139,7 @@ export default function StaffLayout() {
               </button>
               {acik && (
                 <div style={{display:"flex",flexDirection:"column",gap:1,padding:"4px 0 4px 6px"}}>
-                  {g.items.map(i => <KenarLink key={i.to} item={i}/>)}
+                  {g.items.filter(i=>isKitchen || i.to!=="/tables").map(i => <KenarLink key={i.to} item={i}/>)}
                 </div>
               )}
             </div>
@@ -150,7 +161,7 @@ export default function StaffLayout() {
   if (!isMobile) {
     return (<div style={{display:"flex",background:"#0C0C0C",minHeight:"100vh"}}>
       <aside style={{position:"fixed",left:0,top:0,zIndex:50}}><Sidebar/></aside>
-      <main style={{marginLeft:240,flex:1,padding:"28px 32px",overflowY:"auto",maxHeight:"100vh"}}><Outlet/></main>
+      <main style={{marginLeft:240,flex:1,minWidth:0,padding:"28px 32px",overflowY:"auto",maxHeight:"100vh"}}><Outlet/></main>
       <UyariYuvasi/>
       <OnayYuvasi/>
       <QrSerit serit={qr.serit} onAc={qrHesabaGit} onKapat={qr.seritKapat}/>
@@ -182,7 +193,7 @@ export default function StaffLayout() {
         {menuSayfasi ? (
           <button onClick={geriGit} aria-label="Geri"
             style={{minWidth:44,height:44,margin:"0 0 0 -8px",padding:"0 10px 0 8px",background:"none",border:"none",color:"#F0EDE8",display:"flex",alignItems:"center",gap:6,cursor:"pointer",fontFamily:cv,fontSize:14,fontWeight:700}}>
-            <Ikon ad="oksol" boy={20}/>Menü
+            <Ikon ad="oksol" boy={20}/>Geri
           </button>
         ) : (<>
         <div style={{width:30,height:30,borderRadius:8,background:"#FFFFFF",display:"flex",alignItems:"center",justifyContent:"center",fontSize:16,color:"#000",fontWeight:900}}>{MARKA.harf}</div>
@@ -199,15 +210,15 @@ export default function StaffLayout() {
         </button>
       </div>
     </header>
-    <main style={{padding:"16px 14px",paddingBottom:84,minHeight:"calc(100vh - 57px)"}}><Outlet/></main>
+    <main style={{padding:"16px 14px",paddingBottom:"calc(84px + env(safe-area-inset-bottom, 0px))",minHeight:"calc(100vh - 57px)"}}><Outlet/></main>
     <UyariYuvasi/>
       <OnayYuvasi/>
     <QrSerit serit={qr.serit} onAc={qrHesabaGit} onKapat={qr.seritKapat} mobil/>
-    <nav style={{position:"fixed",bottom:0,left:0,right:0,background:"#161616",borderTop:"1px solid #2A2A2A",display:"flex",justifyContent:"space-around",padding:"0 0 14px",zIndex:35,boxShadow:"0 -2px 12px rgba(0,0,0,0.5)"}}>
+    <nav style={{position:"fixed",bottom:0,left:0,right:0,background:"#161616",borderTop:"1px solid #2A2A2A",display:"flex",justifyContent:"space-around",padding:"0 0 max(10px, env(safe-area-inset-bottom))",zIndex:35,boxShadow:"0 -2px 12px rgba(0,0,0,0.5)"}}>
       {sekmeler.map(item => (
-        <NavLink key={item.to} to={item.to} style={({isActive: a}) => { const isActive = a || (item.to === "/hub" && menuSayfasi); return ({display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:3,flex:1,minWidth:0,minHeight:54,paddingTop:8,textDecoration:"none",color:isActive?"#FFFFFF":"#8A8580",borderTop:"2px solid "+(isActive?"#FFFFFF":"transparent")}); }}>
-          <Ikon ad={item.icon} boy={23}/>
-          <span style={{fontSize:12,letterSpacing:"0.2px",fontWeight:600,whiteSpace:"nowrap"}}>{(item.kisa || item.label).toLocaleUpperCase("tr-TR")}</span>
+        <NavLink key={item.to} to={item.to} style={({isActive: a}) => { const ownerPath = /^\/(orders|payment|tables)(\/|$)/.test(pathname) ? "/tables" : /^\/(cash-count|tasks|expenses|myshift)$/.test(pathname) ? "/today" : /^\/(reports|sales|cash-history|settlement|profit)(\/|$)/.test(pathname) ? "/reports" : null; const isActive = a || (ownerPath && sekmeYollari.includes(ownerPath) ? item.to === ownerPath : item.to === "/hub" && menuSayfasi); return ({display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:3,flex:1,minWidth:0,minHeight:54,paddingTop:8,textDecoration:"none",color:isActive?"#d2fa65":"#a6aba7",borderTop:"2px solid transparent"}); }}>
+          <span style={{position:"relative", display:"flex"}}><Ikon ad={item.icon} boy={23}/>{item.to === "/today" && taskBadge && <span style={{position:"absolute",left:16,top:-5}}>{taskBadge}</span>}</span>
+          <span style={{fontSize:12,letterSpacing:"0.2px",fontWeight:600,whiteSpace:"nowrap"}}>{item.kisa || item.label}</span>
         </NavLink>
       ))}
     </nav>

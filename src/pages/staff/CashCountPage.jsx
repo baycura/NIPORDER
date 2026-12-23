@@ -1,13 +1,16 @@
-import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { supabase } from "../../lib/supabase.js";
 import { useAuth } from "../../contexts/AuthContext.jsx";
+import FormPencere, { altlikStil } from "../../components/FormPencere.jsx";
+import { useServiceTasks } from "../../components/ServiceTasks.jsx";
 import Ikon from "../../components/Ikon.jsx";
 import SayiGirisi from "../../components/SayiGirisi.jsx";
 import { sonListe } from "../../components/Bildirim.jsx";
 import { personelHata } from "../../lib/errorText.js";
 import { KUPURLER, BOZUKLAR, kupurToplam, fmtTL, NOT_ESIGI, farkRengi, TASLAK_KEY, denomsTemizle,
   toplamDenoms } from "../../lib/cashCount.js";
+import { PARIS_STORE_ID } from "../../lib/stores.js";
 import { GIDER_KATEGORILERI } from "../../lib/gider.js";
 
 const cv = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif";
@@ -28,9 +31,23 @@ export default function CashCountPage() {
   const { staffUser } = useAuth();
   const navigate = useNavigate();
   const storeIds = staffUser?.store_ids || [];
+  const [params] = useSearchParams();
+  const { count } = useServiceTasks();
+  const requestedMode = params.get("mode");
+  const serviceFlow = ["handoff","closing"].includes(requestedMode);
+  const [receiver, setReceiver] = useState("");
+  const [receivers, setReceivers] = useState([]);
+  const [review, setReview] = useState(null);
+  const [fullCount, setFullCount] = useState(false);
+  const [refetch, setRefetch] = useState(0);
+  const [storeError, setStoreError] = useState("");
+  const [readyDraft, setReadyDraft] = useState("");
+  const entryId = useRef(null);
+  const countId = useRef(null);
+  const requestNo = useRef(0);
 
   const [stores, setStores] = useState([]);
-  const [storeId, setStoreId] = useState(storeIds.length === 1 ? storeIds[0] : null);
+  const [storeId, setStoreId] = useState(storeIds.length === 1 ? storeIds[0] : serviceFlow && storeIds.includes(PARIS_STORE_ID) ? PARIS_STORE_ID : null);
   const [ozet, setOzet] = useState(null);        // null = henuz gelmedi
   const [ozetHata, setOzetHata] = useState(null);
   const [adetler, setAdetler] = useState({});
@@ -64,45 +81,61 @@ export default function CashCountPage() {
   // tahmin edilir, elle degistirilebilir: aksam 20'den sabah 7'ye kapanis —
   // 03:00'ten sonraki gec kapanista da sunucu "kasa gunu" ile dune yazar.
   const [tur, setTur] = useState(() => {
+    if (serviceFlow) return requestedMode === "handoff" ? "devir" : "kapanis";
     const saat = new Date().getHours();
     return saat >= 20 || saat < 7 ? "kapanis" : "devir";
   });
   const kapanis = tur === "kapanis";
 
   useEffect(() => {
-    if (!storeIds.length) return;
+    if (serviceFlow) setTur(requestedMode === "handoff" ? "devir" : "kapanis");
+    setReview(null);
+  }, [requestedMode]);
+  useEffect(() => {
+    setReceiver(""); setReceivers([]);
+    if (kapanis || !storeId) return;
+    let cancelled = false;
+    supabase.from("staff").select("id,name").eq("is_active",true)
+      .contains("store_ids",[storeId]).neq("role","viewer").neq("id",staffUser.id).order("name")
+      .then(({data}) => {
+        if (cancelled || !data) return;
+        setReceivers(data);
+        const name = params.get("receiver")?.trim().toLocaleLowerCase("tr-TR");
+        const matches = data.filter(person => (person.name || "").toLocaleLowerCase("tr-TR").split(" ")[0] === name);
+        if (matches.length === 1) setReceiver(matches[0].id);
+      });
+    return () => { cancelled = true; };
+  }, [storeId, kapanis, staffUser.id, params]);
+  const recipient = receivers.find(item => item.id === receiver)?.name;
+  useEffect(() => {
+    if (!storeIds.length) { setStoreError("Hesabına bağlı mağaza yok."); return; }
     supabase.from("stores").select("id,name,slug").in("id", storeIds).order("slug")
-      .then(r => setStores(r.data || []));
+      .then(r => {
+        setStores(r.data || []);
+        if ((r.error || !r.data?.length) && storeIds.length > 1) setStoreError("Mağazalar yüklenemedi. Sayfayı yenile.");
+        if (r.data?.length===1 && storeIds.length>1) setStoreId(r.data[0].id);
+      });
   }, [staffUser?.id]);
-
-  // Ozet SUNUCUDAN gelir. p_gun gonderilmez — isletme gununu cihaz saati degil
-  // sunucu belirler (businessDay.js cihaz saatine bakiyor, sayim ona guvenemez).
-  // sessiz: gider eklendikten sonra yenileme; form kaybolup geri gelmesin.
-  const ozetYukle = (sessiz) => {
-    if (!storeId) return () => {};
-    let iptal = false;
-    if (!sessiz) { setOzet(null); setOzetHata(null); }
-    supabase.rpc("kasa_gun_ozeti", { p_store_id: storeId }).then(({ data, error }) => {
-      if (iptal) return;
-      if (error) { if (!sessiz) setOzetHata(error.message); return; }
-      setOzet(Array.isArray(data) ? data[0] : data);
-    });
-    return () => { iptal = true; };
-  };
-  useEffect(() => ozetYukle(false), [storeId]);
-
-  // Onceki gece(ler) sayilmadiysa bu sayim "yeni baslangic"tir: beklenen
-  // bilinmez, fark aciklamasi istenmez. Bosluk tutari yalniz sahibe gelir.
+  // Beklenen tutar ve kapanış aynı kasa gününe ait olmalı.
   useEffect(() => {
     if (!storeId) return;
-    let iptal = false;
-    setDurum(undefined);
-    supabase.rpc("nip_kasa_durumu", { p_store_id: storeId }).then(({ data, error }) => {
-      if (iptal) return;
-      setDurum(error ? null : ((Array.isArray(data) ? data[0] : data) || null));
-    });
-    return () => { iptal = true; };
-  }, [storeId]);
+    const n = ++requestNo.current;
+    setOzet(null); setDurum(undefined); setOzetHata(null);
+    Promise.all([
+      supabase.rpc("kasa_gun_ozeti",{p_store_id:storeId}),
+      supabase.rpc("nip_kasa_durumu",{p_store_id:storeId})
+    ]).then(([summary,status]) => {
+      if (n !== requestNo.current) return;
+      const row = a => Array.isArray(a.data) ? a.data[0] : a.data;
+      const o = row(summary), d = row(status);
+      if (summary.error || status.error || !o?.isletme_gunu || d?.isletme_gunu !== o.isletme_gunu || o.beklenen == null) {
+        setOzetHata("Güncel kasa ve sayım bilgileri eşleşmedi.");
+        return;
+      }
+      setOzet(o); setDurum(d);
+    }).catch(() => { if(n === requestNo.current) setOzetHata("Kasa bilgileri alınamadı."); });
+    return () => { ++requestNo.current; };
+  }, [storeId, refetch]);
 
   useEffect(() => {
     if (!storeId) return;
@@ -117,31 +150,31 @@ export default function CashCountPage() {
   // Taslak: her tusa basista yazilir. Gece yarisi ekran kapanirsa sayim
   // bastan girilmesin.
   const gun = ozet?.isletme_gunu || "";
+  const draftKey = storeId && gun ? TASLAK_KEY(storeId,gun) + "_" + staffUser.id + "_" + tur : "";
   useEffect(() => {
-    if (!storeId || !gun) return;
+    if (!draftKey) return;
+    let t = {};
     try {
-      const ham = localStorage.getItem(TASLAK_KEY(storeId, gun));
-      if (ham) {
-        const t = JSON.parse(ham);
-        setAdetler(t.adetler || {});
-        if (t.kip === "kupur" || t.kip === "toplam") setKip(t.kip);
-        setToplamElle(t.toplamElle || "");
-        setCekilen(t.cekilen || "");
-        setNot(t.not || "");
-        // POS gun sonu da taslakta: ekran kapaninca Z raporu rakami yeniden yazilmasin.
-        if (t.pos != null && t.pos !== "") setPos(String(t.pos));
-        if (t.sayan) setSayan(t.sayan);
-      }
-    } catch (e) { /* bozuk taslak sayimi engellemesin */ }
-  }, [storeId, gun]);
-
+      const legacy = JSON.parse(localStorage.getItem(TASLAK_KEY(storeId,gun)) || "null");
+      const saved = localStorage.getItem(draftKey);
+      t = saved ? JSON.parse(saved) : (legacy?.sayan === staffUser.name ? legacy : {});
+      if (!saved && t === legacy) localStorage.removeItem(TASLAK_KEY(storeId,gun));
+    } catch { /* Bozuk taslak sayımı engellemez. */ }
+    setAdetler(t?.adetler || {});
+    setBozukAcik(BOZUKLAR.some(k => t?.adetler?.[k]));
+    setKip(t?.kip === "kupur" ? "kupur" : "toplam");
+    setToplamElle(t?.toplamElle || "");
+    setCekilen(t?.cekilen || ""); setNot(t?.not || ""); setPos(t?.pos || "");
+    setSayan(t?.sayan || staffUser.name || "");
+    countId.current = t?.submissionId || null;
+    setReadyDraft(draftKey);
+  }, [draftKey]);
   useEffect(() => {
-    if (!storeId || !gun) return;
+    if (!draftKey || draftKey !== readyDraft || bitti) return;
     try {
-      localStorage.setItem(TASLAK_KEY(storeId, gun),
-        JSON.stringify({ adetler, kip, toplamElle, cekilen, not, sayan, pos }));
-    } catch (e) { /* kota dolu olabilir, sayimi engelleme */ }
-  }, [adetler, kip, toplamElle, cekilen, not, sayan, pos, storeId, gun]);
+      localStorage.setItem(draftKey, JSON.stringify({ adetler, kip, toplamElle, cekilen, not, sayan, pos, submissionId:countId.current }));
+    } catch { /* Tarayıcıda boş alan olmayabilir. */ }
+  }, [adetler, kip, toplamElle, cekilen, not, sayan, pos, draftKey, readyDraft, bitti, busy]);
 
   const sayilan = useMemo(
     () => kip === "toplam" ? (Number(toplamElle) || 0) : kupurToplam(adetler),
@@ -153,7 +186,7 @@ export default function CashCountPage() {
   const sayimGirildi = kip === "toplam"
     ? String(toplamElle).trim() !== ""
     : Object.values(adetler).some(v => v !== "" && v != null);
-  const fark = beklenen === null || !sayimGirildi ? null : sayilan - beklenen;
+  const fark = beklenen === null || !sayimGirildi ? null : Math.round((sayilan - beklenen)*100)/100;
   const notGerekli = fark !== null && Math.abs(fark) > NOT_ESIGI;
   // KAPANIS SONRASI kurali — YALNIZ kapanis sayiminda: gunun acik hesabi
   // varsa servis bitmemis demektir; o hesabin nakdi henuz kayitlarda olmadigi
@@ -162,7 +195,7 @@ export default function CashCountPage() {
   const acikVar = kapanis && ozet ? Number(ozet.acik_bugun_adet || 0) > 0 : false;
   // Acik hesap varken "nakitsiz gece" kestirmesi guvenilmez: o hesap nakit
   // kapanabilirdi. Devirde de anlamsiz. Tam form acilir.
-  const nakitsizGun = ozet && kapanis && !acikVar
+  const nakitsizGun = ozet && kapanis && !fullCount && !yeniden && !acikVar && !sayimGirildi && !cekilen && !pos
                           && Number(ozet.nakit || 0) === 0
                           && Number(ozet.nakit_gider || 0) === 0
                           && Number(ozet.acilis || 0) === 0;
@@ -173,6 +206,12 @@ export default function CashCountPage() {
   const engelBul = (bosOnay) => {
     if (!storeId) return "Önce mağaza seç";
     if (!sayan.trim() || sayan.trim().length < 2) return "Sayan kişinin adını yaz";
+    if (!gun || readyDraft !== draftKey || !durum || ozetHata) return "Güncel kasa bilgileri bekleniyor";
+    if (durum.sayildi) return "Bu günün kasası kapalı";
+    if (giderBusy || giderAcik) return "Önce gideri kaydet veya iptal et";
+    if (!Number.isFinite(sayilan) || sayilan < 0) return "Sayılan tutarı kontrol et";
+    if (kapanis && (!Number.isFinite(+cekilen) || +cekilen < 0 || +cekilen > sayilan)) return "Alınan tutar sayılan nakdi aşamaz";
+    if (kapanis && (!Number.isFinite(+pos) || +pos < 0)) return "POS tutarını kontrol et";
     if (!bosOnay && !sayimGirildi) return kip === "toplam" ? "Çekmecedeki toplam nakdi yaz (boşsa 0)" : "Kupür adetlerini gir";
     if (acikVar && not.trim().length < 3) return `Önce ${ozet.acik_bugun_adet} açık hesabı kapat — ya da açıklama yaz`;
     if (!bosOnay && notGerekli && not.trim().length < 3) return fmtTL(Math.abs(fark)) + " fark var — kısa bir açıklama yaz";
@@ -188,7 +227,10 @@ export default function CashCountPage() {
     if (engelBul(bosOnay)) return;               // dugme zaten kapali; emniyet
     setHata(null);
     setBusy(true);
+    countId.current ||= crypto.randomUUID();
     const { data, error } = await supabase.from("cash_counts").insert({
+      id:countId.current,
+      business_day:gun,
       store_id: storeId,
       tur,
       denoms: bosOnay ? {} : kip === "toplam" ? toplamDenoms(toplamElle) : denomsTemizle(adetler),
@@ -197,11 +239,11 @@ export default function CashCountPage() {
       // POS gunsonu yalniz kapanista anlamli (Z raporu gun sonu isi).
       pos_gunsonu: kapanis && pos !== "" && isFinite(Number(pos)) ? Number(pos) : null,
       counted_by_person: sayan.trim(),
-      note: not.trim() || null,
+      note: [not.trim(), !kapanis && recipient ? "Teslim alan " + recipient : ""].filter(Boolean).join(" · ") || null,
     }).select("counted_total,expected_cash,difference,business_day,tur,pos_gunsonu,kart_satis,yeniden_baslangic").single();
-    setBusy(false);
-    if (error) { setHata("Kaydedilemedi: " + personelHata(error)); return; }
-    try { localStorage.removeItem(TASLAK_KEY(storeId, gun)); } catch (e) { /* onemsiz */ }
+    setBusy(false); setReview(null);
+    if (error) { setHata(error.code === "23505" ? "Bu sayım kaydedilmiş olabilir. Yenile ve kaydı kontrol et." : "Kaydedilemedi. " + personelHata(error)); return; }
+    try { localStorage.removeItem(draftKey); } catch { /* Tarayıcı depolaması kapalı. */ }
     setBitti(data);
   };
 
@@ -211,7 +253,9 @@ export default function CashCountPage() {
     if (!tutar || tutar <= 0) { setGiderHata("Gider tutarını yaz."); return; }
     if (gider.aciklama.trim().length < 2) { setGiderHata("Ne aldığını yaz (örn. Süt 12 lt)."); return; }
     setGiderBusy(true); setGiderHata(null);
+    entryId.current ||= crypto.randomUUID();
     const { error } = await supabase.from("expenses").insert({
+      id:entryId.current,
       store_id: storeId, staff_id: staffUser.id, category: gider.kategori,
       description: gider.aciklama.trim(), amount: tutar, payment_method: "kasa",
       // Gider sayilan kasa gunune yazilir (gece 01:00'de girilse de).
@@ -221,14 +265,15 @@ export default function CashCountPage() {
     if (error) { setGiderHata("Gider kaydedilemedi: " + personelHata(error)); return; }
     setGiderAcik(false);
     setGider(g => ({ tutar: "", aciklama: "", kategori: g.kategori }));
-    setGiderBilgi(fmtTL(tutar) + " gider eklendi." + (yeniden ? "" : " Beklenen tutar güncellendi."));
-    ozetYukle(true);
+    entryId.current=null;
+    setGiderBilgi(fmtTL(tutar) + " kasa gideri kaydedildi.");
+    setRefetch(n => n+1);
   };
 
   const kart = { background: C.card, border: `1px solid ${C.line}`, borderRadius: 12, padding: 14 };
   const etiket = { fontSize: 12, color: C.muted, letterSpacing: "0.2px", fontWeight: 600 };
   const inputS = {
-    width: "100%", minHeight: 44, padding: "10px 12px", background: "#0C0C0C",
+    minWidth: 0, width: "100%", minHeight: 44, padding: "10px 12px", background: "#0C0C0C",
     border: `1px solid ${C.line}`, borderRadius: 10, color: C.ink, fontSize: 16,
     outline: "none", fontFamily: cv, boxSizing: "border-box",
   };
@@ -317,7 +362,7 @@ export default function CashCountPage() {
           Kayıt mühürlendi — silinemez. Yanlış saydıysan aynı gece üstüne
           gerekçeli düzeltme girebilirsin.
         </div>
-        <button onClick={() => navigate(sonListe())} style={{
+        <button onClick={() => navigate(serviceFlow ? "/today" : sonListe())} style={{
           marginTop: 22, minHeight: 44, padding: "12px 24px", background: C.accent, color: "#000",
           border: "none", borderRadius: 12, fontSize: 14, fontWeight: 800, cursor: "pointer", fontFamily: cv,
         }}>Tamam</button>
@@ -325,19 +370,29 @@ export default function CashCountPage() {
     );
   }
 
+  const title = kapanis ? "Kasa kapanışı" : "Kasa devri";
+  const storeName = store => store?.slug === "paris" ? "Paris" : /d[oö]ner/i.test(store?.name || "") ? "Mutfak" : store?.name;
+  const line = (name, val) => <div style={{display:"flex",justifyContent:"space-between",gap:10,padding:"8px 0",fontSize:14}}>
+    <span style={{color:"#b9bcba"}}>{name}</span><b style={{textAlign:"right",overflowWrap:"anywhere"}}>{val}</b>
+  </div>;
+  const taskReminder = count > 0 && <div style={{fontSize:14,color:"#f4bd7f",padding:"8px 0 12px"}}>{count} görev hâlâ açık.</div>;
+  const primary = {width:"100%",minHeight:50,borderRadius:12,background:"#d2fa65",color:"#131711",border:0,fontWeight:750,fontSize:16,cursor:"pointer"};
   return (
     <div style={{ fontFamily: cv, color: C.ink, maxWidth: 520, margin: "0 auto", paddingBottom: 40 }}>
-      <div style={{ fontSize: 24, fontWeight: 800, marginBottom: 4 }}>Kasa Sayımı</div>
+      <div style={{display:"flex",gap:10,alignItems:"center",justifyContent:"space-between"}}>
+        <h1 style={{fontSize:25,margin:"0 0 5px"}}>{title}</h1>
+        {serviceFlow && <button style={{minHeight:44,color:"#d2fa65",background:"none",border:0,cursor:"pointer"}} onClick={()=>navigate("/today")}>Bugün</button>}
+      </div>
       <div style={{ fontSize: 12, color: C.faint, marginBottom: 12 }}>
         {gun ? new Date(gun + "T12:00").toLocaleDateString("tr-TR", { weekday: "long", day: "numeric", month: "long" }) : "…"}
-        {" · gün 03:00'te biter · kapanışı yapan sayar"}
+        {storeIds.length===1 && stores.length===1 && " · " + storeName(stores[0])}
       </div>
-
-      {/* Sayim turu. 17:00 devri cekmece fotografidir: gunde birden cok
-          olabilir, acilis zincirine girmez. Kapanis gunde tektir. */}
+      {taskReminder}
+      {storeError && <div role="alert" style={{...kart,color:C.down}}>{storeError}</div>}
+      {!serviceFlow && (
       <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
-        {[["devir", "Vardiya devri (17:00)"], ["kapanis", "Kapanış sayımı"]].map(([k, l]) => (
-          <button key={k} onClick={() => setTur(k)} style={{
+        {[["devir", "Vardiya devri"], ["kapanis", "Kapanış sayımı"]].map(([k, l]) => (
+          <button key={k} disabled={busy || giderBusy} onClick={() => { setTur(k); setHata(null); }} style={{
             flex: 1, minHeight: 44, padding: "10px 8px", borderRadius: 10, cursor: "pointer",
             fontFamily: cv, fontSize: 13, fontWeight: 800,
             background: tur === k ? C.accent : "transparent",
@@ -346,27 +401,26 @@ export default function CashCountPage() {
           }}>{l}</button>
         ))}
       </div>
-      {!kapanis && (
-        <div style={{ fontSize: 12, color: C.faint, margin: "-4px 0 12px", lineHeight: 1.5 }}>
-          Devir sayımı çıkan vardiyanın çekmeceyi sayıp teslim etmesidir —
-          o ana kadarki beklenenle karşılaştırılır, gece yine kapanış sayımı yapılır.
-        </div>
       )}
 
-      {/* Magaza secimi: birden fazlaysa VARSAYILAN YOK. Yanlis cekmeceyi
-          saymak, sayimi hic yapmamaktan kotudur. */}
+      {/* Bugün bağlantısı Paris ile açılır. Diğer sayım yollarında çekmece seçimi korunur. */}
       {stores.length > 1 && (
         <div style={{ ...kart, marginBottom: 10 }}>
           <div style={{ ...etiket, marginBottom: 8 }}>Hangi çekmece sayılıyor?</div>
           <div style={{ display: "flex", gap: 8 }}>
             {stores.map(s => (
-              <button key={s.id} onClick={() => setStoreId(s.id)} style={{
+              <button key={s.id} disabled={busy || giderBusy} onClick={() => {
+                if (s.id === storeId) return;
+                setOzet(null); setDurum(undefined); setVardiya([]); setStoreId(s.id);
+                setFullCount(false); setHata(null); setGiderAcik(false); setGiderHata(null);
+                setGider({tutar:"",aciklama:"",kategori:"gida"}); entryId.current=null; setGiderBilgi(null);
+              }} style={{
                 flex: 1, minHeight: 44, padding: "12px 10px", borderRadius: 10, cursor: "pointer",
                 fontFamily: cv, fontSize: 14, fontWeight: 800,
                 background: storeId === s.id ? C.accent : "transparent",
                 color: storeId === s.id ? "#000" : C.muted,
                 border: `1px solid ${storeId === s.id ? C.accent : C.line}`,
-              }}>{s.name}</button>
+              }}>{storeName(s)}</button>
             ))}
           </div>
         </div>
@@ -379,9 +433,8 @@ export default function CashCountPage() {
       {storeId && ozetHata && (
         <div style={{ ...kart, borderColor: C.down, color: C.down, fontSize: 13, lineHeight: 1.6 }}>
           <Ikon ad="uyari" boy={15} style={{ marginRight: 6 }} />
-          Beklenen tutar alınamadı — bağlantı yok. Sayımı şimdi kaydetme;
-          fark yanlış çıkar. Bağlantı gelince sayfayı yenile.
-          <div style={{ fontSize: 12, color: C.faint, marginTop: 6 }}>{ozetHata}</div>
+          {ozetHata}
+          <button style={{...inputS,marginTop:7}} onClick={()=>setRefetch(n=>n+1)}>Tekrar dene</button>
         </div>
       )}
 
@@ -389,7 +442,8 @@ export default function CashCountPage() {
         <div style={{ ...kart, color: C.muted, fontSize: 13 }}>Gün özeti alınıyor…</div>
       )}
 
-      {storeId && ozet && durum !== undefined && (<>
+      {durum?.sayildi && <div style={kart}>Kasa kapalı. Bu gün için kapanış sayımı zaten kaydedildi.</div>}
+      {storeId && ozet && durum && !durum.sayildi && !ozetHata && (<>
         {/* Nakitsiz gece: 9 alanlik form yerine tek dugme. */}
         {nakitsizGun ? (
           <div style={{ ...kart, marginBottom: 10 }}>
@@ -401,12 +455,13 @@ export default function CashCountPage() {
             <input value={sayan} onChange={e => setSayan(e.target.value)}
                    placeholder="Sayan kişi" style={{ ...inputS, marginBottom: 10 }} />
             {hata && <div role="alert" style={{ color: C.down, fontSize: 13, lineHeight: 1.5, marginBottom: 10 }}>{hata}</div>}
-            <button onClick={() => kaydet(true)} disabled={busy || !!engelBos} style={{
+            <button onClick={() => setReview(true)} disabled={busy || !!engelBos} style={{
               width: "100%", minHeight: 48, border: "none",
               borderRadius: 12, fontSize: 15, fontWeight: 800, fontFamily: cv,
               cursor: engelBos ? "default" : "pointer", opacity: busy ? 0.6 : 1,
               background: engelBos ? "#242424" : C.accent, color: engelBos ? C.faint : "#000",
-            }}>{busy ? "Kaydediliyor…" : engelBos || "Kasa boş — onayla"}</button>
+            }}>{busy ? "Kaydediliyor…" : engelBos || "Boş kasayı kontrol et"}</button>
+            <button style={{...inputS,marginTop:10}} onClick={()=>setFullCount(true)}>Nakit veya POS tutarı gir</button>
           </div>
         ) : (<>
           {/* Yeni baslangic: onceki gece(ler) sayilmadi, acilis bilinmiyor.
@@ -415,14 +470,12 @@ export default function CashCountPage() {
           <div style={{ ...kart, marginBottom: 10, borderColor: "#3A3A3A" }}>
             <div style={{ fontSize: 16, fontWeight: 800, marginBottom: 6 }}>Yeni başlangıç sayımı</div>
             <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.65 }}>
-              Önceki gecelerin kapanış sayımı eksik. Bu yüzden çekmecede olması
-              gereken tutar bilinmiyor. Bu sayım yeni başlangıç olur: yarından
-              itibaren fark bu sayıma göre hesaplanır. Fark için açıklama gerekmez.
+              Önceki kapanış eksik. Bugünkü sayım yarının açılışını belirler. Fark hesaplanmaz.
             </div>
             {durum?.son_kapanis && (
               <div style={{ marginTop: 10, paddingTop: 10, borderTop: `1px solid ${C.line}`,
                             fontSize: 12.5, color: C.muted, lineHeight: 1.65 }}>
-                <b style={{ color: C.ink }}>Yalnız sen görüyorsun:</b>{" "}
+                <b style={{ color: C.ink }}>Kasa geçmişi ·</b>{" "}
                 son kapanış sayımı {new Date(durum.son_kapanis + "T12:00").toLocaleDateString("tr-TR", { day: "numeric", month: "long" })}.
                 {" "}Arada {durum.bosluk_gece} gece sayılmadı. Bu gecelerde {fmtTL(durum.bosluk_nakit)} nakit tahsilat var.
               </div>
@@ -431,10 +484,8 @@ export default function CashCountPage() {
           </div>
           ) : (
           <div style={{ ...kart, marginBottom: 10 }}>
-            <div style={etiket}>Çekmecede olması gereken</div>
-            <div style={{ fontSize: 40, fontWeight: 900, fontFamily: hv, lineHeight: 1, margin: "6px 0 10px" }}>
-              {fmtTL(beklenen)}
-            </div>
+            <details>
+              <summary style={{fontWeight:700,fontSize:15,cursor:"pointer",padding:"4px 0"}}>Beklenen nakit · {fmtTL(beklenen)}</summary>
             <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.9 }}>
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <span>Dünden devreden</span><span style={{ fontVariantNumeric: "tabular-nums" }}>{fmtTL(ozet.acilis)}</span>
@@ -448,12 +499,7 @@ export default function CashCountPage() {
                 <span style={{ fontVariantNumeric: "tabular-nums" }}>−{fmtTL(ozet.nakit_gider)}</span>
               </div>
             </div>
-            {Number(ozet.gider_adet) === 0 && (
-              <div style={{ fontSize: 12, color: C.faint, marginTop: 8, lineHeight: 1.5 }}>
-                Bugün kasadan hiç gider girilmemiş — doğru mu? Kasadan alışveriş
-                yaptıysan aşağıdan ekle, yoksa fark orada çıkar.
-              </div>
-            )}
+            </details>
             {giderAlani}
           </div>
           )}
@@ -462,7 +508,7 @@ export default function CashCountPage() {
               kip. Buyuk dokunma hedefleri: gece, tek elle. */}
           <div style={{ ...kart, marginBottom: 10 }}>
             <div style={{ display: "flex", gap: 6, marginBottom: 12 }}>
-              {[["toplam", "Toplamı yaz"], ["kupur", "Kupür kupür say"]].map(([k, l]) => (
+              {[["toplam", "Toplamı yaz"], ["kupur", "Kupür say"]].map(([k, l]) => (
                 <button key={k} onClick={() => setKip(k)} style={{
                   flex: 1, minHeight: 40, padding: "8px 6px", borderRadius: 9, cursor: "pointer",
                   fontFamily: cv, fontSize: 13, fontWeight: 800,
@@ -531,7 +577,7 @@ export default function CashCountPage() {
             {notGerekli && (
               <div style={{ fontSize: 13, color: C.muted, marginTop: 10, lineHeight: 1.7 }}>
                 {fark > 0
-                  ? "Fazla var. Borç ödemesi alındıysa Kasa > Borçlular'dan tahsil et. Yarına para bırakıyorsan aşağıdaki \"çekmeceden alınan\" alanını kullan."
+                  ? "Fazla var. Borç ödemesi alındıysa Sipariş > Borçlular'dan tahsil et. Yarına para bırakıyorsan aşağıdaki \"çekmeceden alınan\" alanını kullan."
                   : "Eksik var. Bir hesap yanlış yöntemle mi kapandı, kasadan gider girmeyi mi unuttun?"}
               </div>
             )}
@@ -549,7 +595,7 @@ export default function CashCountPage() {
           )}
 
           {(acikVar || Number(ozet.acik_eski_adet) > 0) && (
-            <div onClick={() => navigate("/payment")} style={{ ...kart, marginBottom: 10, cursor: "pointer",
+            <div onClick={() => navigate("/tables")} style={{ ...kart, marginBottom: 10, cursor: "pointer",
                           borderColor: acikVar ? C.down : C.line,
                           fontSize: 13, color: acikVar ? C.ink : C.muted, lineHeight: 1.6,
                           display: "flex", alignItems: "center", gap: 8 }}>
@@ -559,8 +605,7 @@ export default function CashCountPage() {
                   <b>Bu gece {ozet.acik_bugun_adet} hesap hâlâ açık · {fmtTL(ozet.acik_bugun_tutar)}</b>
                   <br />
                   <span style={{ color: C.muted }}>
-                    Sayım kapanıştan sonra yapılır — önce bu hesapları kapat, yoksa
-                    beklenen tutar eksik çıkar. Kapatamıyorsan sebebini açıklamaya yaz.
+                    Hesapları kapat veya neden açık kaldıklarını yaz.
                   </span>
                 </>)}
                 {acikVar && Number(ozet.acik_eski_adet) > 0 && <br />}
@@ -572,8 +617,8 @@ export default function CashCountPage() {
           )}
 
           {/* Cekmecede olmayanlar: farka karismadigi acikca yaziyor. */}
-          <div style={{ ...kart, marginBottom: 10 }}>
-            <div style={{ ...etiket, marginBottom: 8 }}>Çekmecede yok — farka karışmaz</div>
+          <details style={{ ...kart, marginBottom: 10 }}>
+            <summary style={{ ...etiket, cursor:"pointer",fontSize:14 }}>Diğer tahsilatlar · Kart {fmtTL(ozet.kart)}</summary>
             <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.9 }}>
               {[["Kart", ozet.kart], ["Online", ozet.online], ["Havale", ozet.havale],
                 ["Borç", ozet.borc], ["Puan", ozet.puan]]
@@ -586,8 +631,7 @@ export default function CashCountPage() {
               {[ozet.kart, ozet.online, ozet.havale, ozet.borc, ozet.puan].every(v => !Number(v)) &&
                 <div style={{ color: C.faint }}>Bugün kart/online/borç/puan yok.</div>}
             </div>
-          </div>
-
+          </details>
           {/* POS gunsonu: kartin bagimsiz dogrulamasi. Istege bagli —
               girilmezse kapanis engellenmez, yorgun geceyi kilitlemek
               kurali oldurur. Girilirse fark aninda gorunur. */}
@@ -616,8 +660,7 @@ export default function CashCountPage() {
                 );
               })()}
               <div style={{ fontSize: 12, color: C.faint, marginTop: 8, lineHeight: 1.5 }}>
-                İstersen boş bırak. Girersen kart tarafı da bağımsız doğrulanmış olur —
-                cihazda görünüp sistemde olmayan tahsilat buradan çıkar.
+                POS tutarını yazarsan farkı görebilirsin.
               </div>
             </div>
           )}
@@ -630,14 +673,21 @@ export default function CashCountPage() {
               <SayiGirisi kip="para" min={0} value={cekilen}
                      onChange={v => setCekilen(v)} placeholder="0"
                      style={inputS} />
-              <div style={{ fontSize: 12, color: C.faint, marginTop: 6, lineHeight: 1.5 }}>
-                Çekmecede bıraktığın para yarının açılış kasası olur. Aldığın kadarını buraya yaz.
+              <div style={{fontSize:13,color:"#b8bcb9",marginTop:6}}>
+                {sayimGirildi && Number(cekilen)<=sayilan ? "Yarına kalan " + fmtTL(sayilan - Number(cekilen)) : "Çekmecede kalan nakit yarına devredilir."}
               </div>
             </div>
           )}
-
+          {!kapanis && receivers.length > 0 && <label style={{...kart,display:"block",fontSize:14,marginBottom:10}}>
+            Teslim alan · İsteğe bağlı
+            <select style={{...inputS,marginTop:8}} value={receiver} onChange={e=>setReceiver(e.target.value)}>
+              <option value="">Seçilmedi</option>
+              {receivers.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}
+            </select>
+          </label>}
           <div style={{ ...kart, marginBottom: 10 }}>
-            <div style={{ ...etiket, marginBottom: 8 }}>Sayan kişi — kapanışı yapan sayar</div>
+            <details>
+              <summary style={{...etiket,fontSize:14,cursor:"pointer",paddingBottom:7}}>Sayan · {sayan || "Adını yaz"}</summary>
             {/* Gunun vardiyasi tek dokunusla secilir; aktif vardiyadakiler belirgin.
                 Yazmak serbest kalir: vardiya kaydi acilmamis biri de sayabilmeli. */}
             {vardiya.length > 0 && (
@@ -655,34 +705,45 @@ export default function CashCountPage() {
             )}
             <input value={sayan} onChange={e => setSayan(e.target.value)}
                    placeholder="Adı soyadı" style={inputS} />
-            <div style={{ fontSize: 12, color: C.faint, marginTop: 6, lineHeight: 1.5 }}>
-              Bu hesabı birden çok kişi kullanıyorsa bu geceyi fiilen kimin saydığını yaz.
-            </div>
+            </details>
             <div style={{ ...etiket, margin: "14px 0 8px" }}>
-              Açıklama{notGerekli ? " (zorunlu)" : " (opsiyonel)"}
+              Açıklama{notGerekli || acikVar ? " (zorunlu)" : " (opsiyonel)"}
             </div>
             <textarea value={not} onChange={e => setNot(e.target.value)} rows={2}
-                      placeholder={notGerekli ? "Fark neden çıktı?" : "Not bırakmak istersen"}
+                      placeholder={acikVar ? "Hesaplar neden açık kaldı?" : notGerekli ? "Fark neden çıktı?" : "Not bırakmak istersen"}
                       style={{ ...inputS, resize: "vertical", minHeight: 60 }} />
           </div>
 
           {hata && <div role="alert" style={{ color: C.down, fontSize: 13, lineHeight: 1.5, marginBottom: 10 }}>{hata}</div>}
-          <button onClick={() => kaydet(false)} disabled={busy || !!engel} style={{
-            width: "100%", minHeight: 52, border: "none", borderRadius: 12, fontSize: engel ? 14 : 16,
-            fontWeight: 800, fontFamily: cv, opacity: busy ? 0.6 : 1,
-            cursor: engel ? "default" : "pointer",
-            background: engel ? "#242424" : C.accent,
-            color: engel ? C.faint : "#000",
-          }}>{busy ? "Kaydediliyor…"
-              : engel || (kapanis ? "Kasayı kapat — sayımı mühürle" : "Devri mühürle")}</button>
-
-          <div style={{ fontSize: 12, color: C.faint, marginTop: 10, lineHeight: 1.6, textAlign: "center" }}>
-            {kapanis
-              ? "Bu düğme dükkanı kapatır: sayım mühürlenir, günün vardiyaları kapanır. Saat kaç olursa olsun — kapanışı sen yapıyorsan sayan sensin. Yanlış saydıysan üstüne gerekçeli düzeltme girilir."
-              : "Kaydedildikten sonra silinemez. Yanlış saydıysan üstüne gerekçeli düzeltme girilir."}
-          </div>
+          <button style={{...primary,...(engel ? {background:"#272827",color:"#d2d6d2",fontSize:14,padding:"10px"} : {})}} disabled={busy || !!engel} onClick={()=>setReview(false)}>
+            {engel || "Kontrol et"}
+          </button>
         </>)}
       </>)}
+      {review!==null && ozet && <FormPencere title={title} onClose={()=>{if(!busy)setReview(null);}}>
+        {taskReminder}
+        {line("Mağaza",storeName(stores.find(s=>s.id===storeId)) || "Kasa")}
+        {line("Sayan",sayan)}
+        {!kapanis && recipient && line("Teslim alan",recipient)}
+        {line("Sayılan nakit",fmtTL(review ? 0 : sayilan))}
+        {!yeniden && line("Beklenen nakit",fmtTL(beklenen))}
+        {!yeniden && line("Fark",fmtTL(review ? -beklenen : fark))}
+        {kapanis && <>
+          {line("Kart tahsilatı",fmtTL(ozet.kart))}
+          {pos!=="" && line("POS gün sonu",fmtTL(pos))}
+          {line("Kasadan alınan",fmtTL(cekilen))}
+          {line("Yarına kalan",fmtTL(review ? 0 : sayilan - Number(cekilen)))}
+        </>}
+        {acikVar && line("Açık hesap",ozet.acik_bugun_adet)}
+        {not.trim() && line("Açıklama",not)}
+        <p style={{fontSize:13,color:"#c2c5c3",lineHeight:1.5}}>{kapanis ? "Onayladığında kasa ve günün vardiyaları kapanır." : "Kasadaki para yeni vardiyaya devredilir. Kasa açık kalır."} Kayıt silinemez.</p>
+        <div style={{...altlikStil,display:"flex",gap:8}}>
+          <button style={{...primary,width:"34%",background:"#282c29",color:C.ink}} disabled={busy} onClick={()=>setReview(null)}>Düzelt</button>
+          <button style={{...primary,flex:1}} disabled={busy || !!engelBul(review)} onClick={()=>kaydet(review)}>
+            {busy ? "Kaydediliyor…" : kapanis ? "Kasayı kapat" : "Devri kaydet"}
+          </button>
+        </div>
+      </FormPencere>}
     </div>
   );
 }

@@ -20,17 +20,17 @@ export const GRUPLAR = [
   {
     ad: "GÜNLÜK İŞLER",
     items: [
-      { to: "/tables",   icon: "masa", label: "Masalar",   deny: ["viewer"] },
-      { to: "/orders",   icon: "siparis", label: "Sipariş",   deny: ["viewer"] },
+      { to: "/tables",   icon: "siparis", label: "Sipariş",   deny: ["viewer"] },
+      { to: "/orders",   icon: "siparis", label: "Sipariş listesi", deny: ["viewer"] },
       { to: "/kitchen",  icon: "mutfak", label: "Mutfak",    deny: ["viewer", "parttime"] },
-      { to: "/payment",  icon: "kasa", label: "Kasa",      deny: ["viewer"] },
+      { to: "/payment",  icon: "kasa", label: "Ödeme ve borçlar",      deny: ["viewer"] },
       { to: "/cash-count", icon: "nakit", label: "Kasa Sayımı", deny: ["viewer", "kitchen"] },
       { to: "/myshift",  icon: "vardiya", label: "Vardiyam",  deny: ["viewer"] },
       { to: "/stock",    icon: "stok", label: "Stok",      deny: ["parttime"] },
       { to: "/stock-count", icon: "sayim", label: "Stok Sayımı", deny: ["viewer", "kitchen", "parttime"] },
       { to: "/expenses", icon: "gider", label: "Giderler" },
       { to: "/invoices", icon: "fatura", label: "Faturalar", deny: ["viewer", "parttime"] },
-      { to: "/tasks",    icon: "gorev", label: "Görevler",  deny: ["viewer", "parttime"] },
+      { to: "/tasks",    icon: "gorev", label: "Görevler",  deny: ["viewer"] },
     ],
   },
   {
@@ -88,7 +88,7 @@ export const GRUPLAR = [
     items: [
       { to: "/tables-mgmt",     icon: "plan", label: "Masa Yönetimi" },
       { to: "/qr-codes",        icon: "qr", label: "QR Kodlar" },
-      { to: "/settings",        icon: "ayar", label: "Ayarlar" },
+      { to: "/settings",        icon: "ayar", label: "İşletme ayarları" },
       { to: "/kitchen-display", icon: "ekran", label: "Mutfak Ekranı (Tablet)", external: true },
     ],
   },
@@ -100,9 +100,6 @@ export const GRUPLAR = [
 const VIEWER_GRUP = [{
   ad: "GÖRÜNÜM",
   items: [
-    { to: "/reports",    icon: "rapor", label: "Raporlar", kisa: "Rapor" },
-    { to: "/sales",      icon: "sepet", label: "Satış Raporu", kisa: "Satış" },
-    { to: "/settlement", icon: "mutfakodeme", label: "Mutfağa Ödenecek", kisa: "Mutfak", ozellik: "mutfakHakedis" },
     { to: "/expenses",   icon: "gider", label: "Giderler", kisa: "Gider" },
     { to: "/stock",      icon: "stok", label: "Stok", kisa: "Stok" },
   ],
@@ -128,35 +125,18 @@ export function gorunurGruplar({ role, isManager, isAdmin, isViewer, yetkiler = 
     .filter(g => g.items.length > 0);
 }
 
-// Alt bar: 5 yuva. BUGUN ve MENU sabit fikirdir; aradakiler rol varsayilani.
-// (Kisisellestirme — basili tutup sabitleme — bilerek sonraki surume birakildi.)
-export function altBar({ isManager, isAdmin, isViewer, isParttime }) {
-  if (isViewer) return VIEWER_GRUP[0].items.filter(profildeVar);
-  if (isParttime) return [
-    { to: "/tables",   icon: "masa", label: "Masalar" },
-    { to: "/orders",   icon: "siparis", label: "Sipariş" },
-    { to: "/payment",  icon: "kasa", label: "Kasa" },
-    { to: "/expenses", icon: "gider", label: "Giderler" },
-    // Parttime'in alt barinda /hub yok — gorunurGruplar yalniz masaustu
-    // kenar menusunde ve HubPage'de render ediliyor (StaffLayout.jsx:115).
-    // Kapanisi fiilen yapan kisi bu; sayima baska yoldan ulasamaz.
-    // Ek yetkili part-time (staff.yetkiler) kartina sag ustteki ad
-    // dugmesiyle acilan Menü'den (HubPage) ulasir; alt bar degismez.
-    { to: "/cash-count", icon: "nakit", label: "Sayım" },
-  ];
-  if (isManager) return [
-    { to: "/today",   icon: "ev", label: "Bugün" },
-    { to: "/tables",  icon: "masa", label: "Masalar" },
-    { to: "/payment", icon: "kasa", label: "Kasa" },
-    isAdmin ? { to: "/reports", icon: "rapor", label: "Rapor" }
-            : { to: "/orders",  icon: "siparis", label: "Sipariş" },
-    { to: "/hub",     icon: "hamburger", label: "Menü" },
+
+export function altBar({ isAdmin, isViewer, isKitchen }) {
+  if (isViewer) return [...VIEWER_GRUP[0].items.filter(profildeVar), { to: "/hub", icon: "ayar", label: "Ayarlar" }];
+  if (isKitchen) return [
+    { to: "/kitchen", icon: "mutfak", label: "Mutfak" },
+    { to: "/tables", icon: "siparis", label: "Sipariş" },
+    { to: "/hub", icon: "ayar", label: "Ayarlar" },
   ];
   return [
-    { to: "/tables",  icon: "masa", label: "Masalar" },
-    { to: "/orders",  icon: "siparis", label: "Sipariş" },
-    { to: "/payment", icon: "kasa", label: "Kasa" },
-    { to: "/kitchen", icon: "mutfak", label: "Mutfak" },
-    { to: "/hub",     icon: "hamburger", label: "Menü" },
+    { to: "/today", icon: "ev", label: "Bugün" },
+    { to: "/tables", icon: "siparis", label: "Sipariş" },
+    ...(isAdmin ? [{ to: "/reports", icon: "rapor", label: "Raporlar" }] : []),
+    { to: "/hub", icon: "ayar", label: "Ayarlar" },
   ];
 }
