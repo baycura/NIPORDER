@@ -9,7 +9,7 @@ const require=createRequire(import.meta.url);
 
 const adapter=path.resolve("check-fixture.js");
 const result=await build({
-  configFile:false, mode:"test", logLevel:"error",
+  define:{"import.meta.env.VITE_SUPABASE_URL":JSON.stringify("https://offline.invalid"),"import.meta.env.VITE_SUPABASE_ANON_KEY":JSON.stringify("offline-fixture")},configFile:false, mode:"test", logLevel:"error",
   plugins:[{name:"test-adapter",enforce:"pre",resolveId(id){
     return /\/(contexts\/AuthContext\.jsx|lib\/supabase\.js)$/.test(id)?adapter:null;
   }},react()],
@@ -65,5 +65,28 @@ try {
   await page.locator(".nip-r-tabs button").nth(1).click();await show(".nip-r-card strong");
   await page.locator(".nip-r-period button").nth(1).click();await show(".nip-r-card strong");
   await fits();
+  for(const [width,height] of [[360,740],[768,1024]]) {
+    await page.setViewportSize({width,height});
+    await go("/tables");
+    await show(".nip-sekmeler");await fits();
+    await page.getByRole("button",{name:/^Boş/}).first().click();
+    await go("/orders/ticket?ekle=1");
+    await show(".hs");
+    await page.getByRole("button",{name:"Diğer işlemler"}).click();
+    await page.getByRole("button",{name:"Klasik ürün listesi"}).click();
+    await page.getByRole("button",{name:"Hızlı görünüme dön"}).click();
+    await show(".hs");
+    await go("/cash-count?mode=handoff");
+    await page.getByText(/görev hâlâ açık/).first().waitFor({state:"visible"});
+    await page.getByText(/Teslim alan/).first().waitFor({state:"visible"});
+    await go("/cash-count?mode=closing");
+    await page.getByText(/görev hâlâ açık/).first().waitFor({state:"visible"});
+    await go("/expenses?new=1");
+    await page.getByText(/Kendi cebimden/).first().waitFor({state:"visible"});
+    await go("/tasks?adminTest=1");
+    await page.getByRole("button",{name:/Görev ata/}).first().click();
+    await page.getByLabel("Görev adı").waitFor({state:"visible"});
+  }
   assert.deepEqual(exceptions,[]);
+  console.log("PASS staff and admin screens, 320, 360, 390, 768, 1024");
 } finally { await browser.close() }
