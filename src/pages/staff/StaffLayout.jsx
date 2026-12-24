@@ -86,8 +86,10 @@ function ServiceShell() {
     const t = e.changedTouches[0];
     const dx = t.clientX - s.x, dy = Math.abs(t.clientY - s.y);
     if (Date.now() - s.at > 600 || dy > 70) return;
-    if (s.edge === "L" && dx > 60) navigate(-1);
-    else if (s.edge === "R" && dx < -60) navigate(1);
+    const direction = s.edge==="L" && dx>60 ? -1 : s.edge==="R" && dx< -60 ? 1 : 0;
+    if (!direction) return;
+    const edge = new CustomEvent("nip:edge",{cancelable:true,detail:direction<0?"back":"forward"});
+    if (window.dispatchEvent(edge)) navigate(direction);
   };
 
   const sekmeler = altBar({ isManager, isAdmin, isViewer, isParttime, isKitchen });

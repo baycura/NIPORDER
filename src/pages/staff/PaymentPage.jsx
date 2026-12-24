@@ -37,9 +37,7 @@ const saatFarki = (iso) => {
 };
 const bayatMi = (iso) => (Date.now() - new Date(iso).getTime()) > BAYAT_SAAT * 3600 * 1000;
 
-// Masasiz, adi yazilmis ve bir gunden uzun acik hesap fiilen veresiyedir ama
-// borc defterinde gorunmez (canli: Ilya 28 gun, Devo 14 gun). "Misafir N"
-// parti hesabidir, veresiye degil.
+// Masasız, adlandırılmış eski hesaplar için uyarı göster. Misafir hesaplarını hariç tut.
 const veresiyeMi = (o) => !o.table_id && !!o.customer_name && !/^misafir\b/i.test(o.customer_name.trim())
   && Number(o.total || 0) > 0 && (Date.now() - new Date(o.created_at).getTime()) > 24 * 3600 * 1000;
 
@@ -53,20 +51,12 @@ export default function PaymentPage() {
   // ekranda kalir, ustte uyari seridi cikar.
   const [yukHata, setYukHata] = useState(false);
   const [modal, setModal] = useState(null);
-  // Kart varsayilan: parti saatinde odemelerin %86'si (120/140) kart, gun
-  // genelinde de kart basta. Varsayilan "cash" iken her tahsilatta bir fazla
-  // dokunus gerekiyordu.
+  // Varsayılan ödeme yöntemi kart.
   const [method, setMethod] = useState("card");
   const [elleTutar, setElleTutar] = useState(null);
   // Tutar kilidi: hesap toplamindan farkli tutar ancak gerekceyle gecer.
-  // Canli olcum: ciro (orders.total) ile kasa (payments.amount) tum zamanlarda
-  // TL 5.370 ayrismis, 19 siparis. Atomik RPC odeme kaydinin KAYBOLMASINI
-  // cozdu ama tutar alani serbest kaldigi icin bu sinif devam ediyordu.
   const [farkNedeni, setFarkNedeni] = useState("");
-  // Farkin NE oldugu: 'indirim' hesabi gercekten dusurur (kalemlere dagitilir,
-  // orders.total odenen olur); 'eksik'/'bahsis'/'diger' hesabi dokunmaz, yalniz
-  // not duser. Canli veride notlarin cogu indirimdi ama "Euro alindi",
-  // "210t odendi" gibi indirim OLMAYANLAR da vardi — ayrim kasiyerden alinir.
+  // İndirim kalemlere dağıtılır. Diğer fark türlerinde yalnızca gerekçe kaydedilir.
   const [farkTuru, setFarkTuru] = useState(null);
   const [customerId, setCustomerId] = useState(null);
   // Uyesiz borc: bazi komsular uye degil ama hesabi borca yaziliyor. Ad yeter;
@@ -111,10 +101,7 @@ export default function PaymentPage() {
     };
   }, [modal?.id, loading]);
   const [secim, setSecim] = useState({});   // { order_item_id: adet }
-  // CYCLIST INDIRIMI (sahip 28.11 / 01.12): kasiyerin kisayolu. Hesaptaki bira /
-  // filtre kalemini tek dokunusla sabit Cyclist fiyatina indirir (bira 150,
-  // filtre 120). Urun, kategori ve uye fiyati kurallari bir kez okunur; hesap
-  // lib/cyclist.js icinde. Musteri bu dugmeyi hicbir yerde gormez.
+  // Bisikletçi indiriminin kuralları lib/cyclist.js içinde hesaplanır.
   const [cyc, setCyc] = useState({ urunler: {}, kategoriler: {}, kurallar: [] });
   const [cycBusy, setCycBusy] = useState(false);
   const cycSonAn = useRef({});  // { tur: son yazimin bittigi an (ms) } — tur basina
@@ -414,11 +401,7 @@ export default function PaymentPage() {
       setUsePoints(false);
   }, [method, kismiOlacak, bolunmus, memberPts, usePoints]);
 
-  // Tahsilat TEK islemde: nip_odeme_al payments satirini, siparis kapatmayi ve
-  // borc bakiyesini ayni transaction'da yazar. Eskiden bunlar iki ayri istekti
-  // ve ilki dusunce siparis kapaniyor ama tahsilat kaydi yazilmiyordu — canli
-  // veride 6 siparis boyle olusmus. Fonksiyon siparisi de kilitliyor, ayni
-  // hesap iki kez tahsil edilemiyor.
+  // nip_odeme_al aynı işlemde tahsilat, sipariş durumu ve borç bakiyesini günceller.
   const borcKisiBekle = method === "debt" && !!uyeId && !memberPts;
   const eksikKismi = kismiOlacak && Number(amount) < beklenenTL - 0.005;
   const puanFarki = usePoints && uyeId && Math.abs(Number(amount) - tutarVarsayilan) > 0.005;
@@ -498,7 +481,31 @@ export default function PaymentPage() {
     }
   };
 
-  if (loading) return (<div style={{color:"#888",fontFamily:cv,padding:20}}>Yükleniyor…</div>);
+  const islemde = busy || cycBusy || yeniBusy;
+  const hizlidanGeldi = !!modal && searchParams.get("from") === "quick" && searchParams.get("order") === modal.id;
+  const odemedenVazgec = () => {
+    if (islemde || odemeKilidi.current) return;
+    if (hizlidanGeldi) {
+      navigate("/orders/" + modal.id + "?ekle=1", { replace: true });
+    } else {
+      setModal(null);
+    }
+  };
+  useEffect(() => {
+    if (!hizlidanGeldi) return;
+    const kenardan = e => {
+      e.preventDefault();
+      if (e.detail!=="back" || islemde || odemeKilidi.current) return;
+      if (yeniKisi) setYeniKisi(null);
+      else odemedenVazgec();
+    };
+    window.addEventListener("nip:edge",kenardan);
+    return () => window.removeEventListener("nip:edge",kenardan);
+  });
+  const donusId = searchParams.get("from")==="quick" && searchParams.get("order");
+  if (loading) return <div style={{color:"#aaa",fontFamily:cv,padding:20}}>
+    {donusId && <button className="op-don" onClick={()=>navigate("/orders/"+encodeURIComponent(donusId)+"?ekle=1",{replace:true})}>← Geri</button>} Yükleniyor…
+  </div>;
 
   // Isimle ya da telefonun son haneleriyle aranir — kasada en hizli yol
   // "telefonunuzun son 4 hanesi?" diye sorup yazmak.
@@ -589,7 +596,6 @@ export default function PaymentPage() {
   const kisiYok = method === "debt" && !uyeId;
   const nedenYok = farkVar && farkNedeni.trim().length < 2;
   const borca = method === "debt";
-  const islemde = busy || cycBusy || yeniBusy;
   const engel = borcKisiBekle ? (uyeHata ? "Kişi doğrulanamadı" : "Kişi yükleniyor…")
               : eksikKismi ? "Seçilen tutardan az olamaz"
               : puanFarki ? "Puanlı tutarı kontrol et"
@@ -799,12 +805,12 @@ export default function PaymentPage() {
       {modal && (
         <div onClick={() => {
             const kirli = secimListesi.length > 0 || !!farkNedeni.trim() || !!customerId || !!yeniKisi;
-            if (!kirli && !islemde && !farkVar && !customerSearch.trim()) setModal(null);
+            if (!kirli && !farkVar && !customerSearch.trim()) odemedenVazgec();
           }} ref={odemeKatmani} className="op-katman">
           <div className="op-panel" role="dialog" aria-modal="true" aria-labelledby="op-baslik" tabIndex={-1}
                onClick={e => e.stopPropagation()} onKeyDown={e => {
                  if (e.key === "Escape" && !islemde) {
-                   if (yeniKisi) setYeniKisi(null); else setModal(null);
+                   if (yeniKisi) setYeniKisi(null); else odemedenVazgec();
                  }
                  if (e.key === "Tab") {
                    const hedefler = Array.from(e.currentTarget.querySelectorAll("button:enabled, input:enabled, summary"))
@@ -825,7 +831,9 @@ export default function PaymentPage() {
                   <small>{bolunmus ? "Kalan" : "Toplam"}</small>
                   <b>{kalemBekle ? "…" : tl(ozet)}</b>
                 </div>
-                <button className="op-kapat" aria-label="Vazgeç" onClick={() => setModal(null)} disabled={islemde}><Ikon ad="kapat" boy={19}/></button>
+                <button className="op-kapat" aria-label={hizlidanGeldi ? "Geri, siparişe dön" : "Vazgeç"} onClick={odemedenVazgec} disabled={islemde}>
+                  {hizlidanGeldi ? "Geri" : <Ikon ad="kapat" boy={19}/>}
+                </button>
               </div>
               {bolunmus && <p className="op-alt">Hesap {tl(odenenTLOnce + odenmemisTL)} · Önceki işlemler {tl(odenenTLOnce)}</p>}
               <div className="op-yontem" role="group" aria-label="İşlem türü">

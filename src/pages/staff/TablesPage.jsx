@@ -1,3 +1,4 @@
+import { sikSirasi } from "../../lib/hizliKayit.js";
 import { useEffect, useRef, useState } from "react";
 import { onayla } from "../../lib/onayla.js";
 import { useNavigate } from "react-router-dom";
@@ -115,9 +116,12 @@ export default function TablesPage() {
   };
 
   useEffect(() => { load(); }, []);
+  useEffect(() => {
+    if (nip && staffUser?.id) sikSirasi(supabase,staffUser.id,businessDayStart().toISOString());
+  }, [staffUser?.id]);
   useCanliYenile("masalar-canli", () => load(true));
 
-  // Uyeler bir kez cekilir (74 kayit): isim yazarken oneri cikar, secilince
+  // Üyeler bir kez çekilir. İsim yazarken öneri çıkar, seçilince
   // hesap bastan uyeye baglanir — puani kasada aramaya gerek kalmaz.
   useEffect(() => {
     supabase.from("customers").select("id,name,phone").order("name")
@@ -189,7 +193,7 @@ export default function TablesPage() {
   const openOrderForTable = async (table) => {
     // Ortak masada her kisi ayri hesap acar; normal masada acik hesap varsa ona gidilir
     const existing = table.shared ? null : tableHasOpenOrder(table.id);
-    if (existing) { navigate("/orders/" + existing.id); return; }
+    if (existing) { navigate("/orders/" + existing.id + (nip ? "?ekle=1" : "")); return; }
     // Cift dokunus ayni masaya ikinci hesabi acmasin (misafirAc ile ayni bayrak).
     if (aciliyor) return;
     setAciliyor(true);
@@ -449,7 +453,7 @@ export default function TablesPage() {
                 const eski = Date.now()-Date.parse(o.created_at) > 12*3600000;
                 const not = [o.bolundu ? "Kısmi" : "", sure(o.created_at)+(eski ? " açık" : ""), o.sonUrun].filter(Boolean).join(" · ");
                 return <div key={o.id} className="nip-adisyon">
-                  <button className="nip-ad" onClick={() => navigate("/orders/"+o.id)}>
+                  <button className="nip-ad" onClick={() => ekleGit(o.id)}>
                     <b>{ad}</b>
                     <small className={eski || o.bolundu ? "nip-eski" : undefined}>{not}</small>
                   </button>

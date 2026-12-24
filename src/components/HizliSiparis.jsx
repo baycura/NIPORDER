@@ -4,6 +4,7 @@ import { tl } from "../lib/para.js";
 import { ozellik } from "../lib/profil.js";
 import { optionsText } from "../lib/productOptions.js";
 import { KALEM_DURUM } from "../lib/durum.js";
+import { adetDegisebilir } from "../lib/hizliKayit.js";
 import Ikon from "./Ikon.jsx";
 import UrunSecici from "./UrunSecici.jsx";
 import "./hizliSiparis.css";
@@ -11,7 +12,7 @@ import "./hizliSiparis.css";
 const katla = s => String(s || "").toLocaleLowerCase("tr-TR").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replaceAll("ı","i").trim();
 const kalan = it => Math.max(0, Number(it.quantity) - Number(it.odenen_adet || 0));
 
-function KisiSec({ order, customers, onSave, onClose, onOpen, storeIds, items }) {
+function KisiSec({ closeRef, order, customers, onSave, onClose, onOpen, storeIds, items }) {
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
   const [other, setOther] = useState(null);
@@ -48,7 +49,7 @@ function KisiSec({ order, customers, onSave, onClose, onOpen, storeIds, items })
   }
   return <section className="hs-dialog" aria-label="İsim veya üye">
     <div className="hs-row"><strong>{other ? "Açık hesap bulundu" : "İsim / Üye"}</strong>
-      <button disabled={busy} onClick={onClose}>Vazgeç</button></div>
+      <button ref={closeRef} disabled={busy} onClick={onClose}>Vazgeç</button></div>
     {other ? <>
       <p>{other.person.name} adına açık bir adisyon var. {items.length > 0 && "Bu adisyondaki ürünler ayrı kalacak."}</p>
       <button className="hs-primary" disabled={busy} onClick={() => onOpen(other.order.id)}>Mevcut hesaba git</button>
@@ -66,8 +67,7 @@ function KisiSec({ order, customers, onSave, onClose, onOpen, storeIds, items })
   </section>;
 }
 
-function HizliMenu({ menu, katalog, adet, items, fiyat, busy }) {
-  const [arama, setArama] = useState(!!menu.prodSearch);
+function HizliMenu({ menu, katalog, adet, items, fiyat, busy, arama, setArama }) {
   const list = useRef(null);
   const { catChips, partiSuzulu, filteredProducts, aramaEnter, onOkut } = katalog;
   const { prodSearch, onSearch, selectedCat, onCat, onAdd, parlayanId, sikUrunler, kapali } = menu;
@@ -126,13 +126,64 @@ function HizliMenu({ menu, katalog, adet, items, fiyat, busy }) {
   </>;
 }
 
+function Satir({it,compact=false,kapali,saving,busy,onAdjust}) {
+  const duzelt=adetDegisebilir(it);
+  const secim=it.selected_options && optionsText(it.selected_options);
+  const detay=[secim, it.is_takeaway && "Paket", it.is_treat && "İkram",
+    !duzelt && KALEM_DURUM[it.kitchen_status], Number(it.odenen_adet)>0 && it.odenen_adet+" ödendi"].filter(Boolean).join(" · ");
+  return <div className={"hs-line"+(compact?" hs-recent":"")}>
+    <span className="hs-label"><b>{it.product_name}</b>{detay && <small>{detay}</small>}</span>
+    {!compact && <b className="hs-value">{tl(kalan(it)*it.final_price)}</b>}
+    {!kapali && duzelt ? <div className="hs-step" role="group" aria-label={it.product_name+" adedi"}>
+      <button disabled={busy} onClick={()=>onAdjust(it,-1)} aria-label={it.product_name+" bir azalt"}>−</button>
+      <strong aria-live="polite">{it.quantity}</strong>
+      <button disabled={busy} onClick={()=>onAdjust(it,1)} aria-label={it.product_name+" bir artır"}>+</button>
+    </div> : <div className="hs-step"><strong>×{it.quantity}</strong>
+      {!kapali && kalan(it)>0 && <button className="hs-reason" disabled={busy || saving} onClick={()=>onAdjust(it,-1)}>Düzelt</button>}
+    </div>}
+  </div>;
+}
+
 export default function HizliSiparis({ menu, order, items, where, uyeAdi, customers, storeIds,
   onName, onOpen, onClose, onLeave, onClassic, onNote, onPayment, onFast, onTreat,
+  onAdjust, undoCount, leaving, onStay, warning, onReview, overlay, onDismissOverlay,
   undo, onUndo, busy, saving, fiyatBekle, fiyatHatasi, fiyatYenile, ikram, tutar, armed, adet, setAdet, fiyat }) {
+  const [arama,setArama]=useState(!!menu.prodSearch);
+  const nameClose=useRef(null);
   const [panel,setPanel]=useState("");
   const [custom,setCustom]=useState("");
   const last=undo || items[items.length-1];
-  const locked=busy || saving || menu.kapali;
+  const lineProps={kapali:menu.kapali,saving,busy:busy || leaving || !!warning,onAdjust};
+  const cannotAdd=busy || leaving || !!warning || fiyatBekle;
+  const bill=items.map(it=><Satir key={it.id} it={it} {...lineProps}/>);
+  const back=()=>{
+    if (overlay) { onDismissOverlay(); return; }
+    if (leaving) { onStay(); return; }
+    if (panel) {
+      if (panel==="name") nameClose.current?.click();
+      else setPanel("");
+      return;
+    }
+    if (arama || menu.prodSearch) { menu.onSearch("");setArama(false); return; }
+    if (warning) { setPanel("bill"); return; }
+    if (!busy && !warning) onLeave();
+  };
+  useEffect(()=>{
+    const handle=e=>{
+      if (e.type==="keydown" && (e.key!=="Escape" || e.defaultPrevented)) return;
+      if (e.detail==="forward" && !(overlay || panel || busy || saving || warning)) return;
+      e.preventDefault();
+      if (e.detail!=="forward") back();
+    };
+    window.addEventListener("nip:edge", handle);
+    window.addEventListener("keydown", handle);
+    return ()=>{
+      window.removeEventListener("nip:edge", handle);
+      window.removeEventListener("keydown", handle);
+    };
+  });
+  useEffect(()=>{if (warning) setPanel("bill");},[warning]);
+  const locked=busy || saving || !!warning || menu.kapali;
   const member=uyeAdi || order.customer_name;
   const title=where || member || "Misafir";
   const count=items.reduce((s,it)=>s+kalan(it),0);
@@ -143,12 +194,12 @@ export default function HizliSiparis({ menu, order, items, where, uyeAdi, custom
   return <div className="hs" role="dialog" aria-modal="true" aria-label="Sipariş al">
     <div className="hs-window">
       <header className="hs-row hs-head">
-        <button onClick={onLeave} disabled={busy || saving} aria-label="Hesaplara dön"><Ikon ad="oksol" boy={19}/></button>
+        <button className="hs-back" onClick={back} disabled={busy} aria-label="Geri"><Ikon ad="oksol" boy={17}/>Geri</button>
         <button className="hs-name" disabled={locked} onClick={()=>setPanel("name")}>
           <strong>{title}</strong>{customerInfo && <small>{customerInfo}</small>}
         </button>
         <button className={uyeAdi?"hs-member":""} disabled={locked} onClick={()=>setPanel("name")}>{uyeAdi?"Üye":"İsim / Üye"}</button>
-        <button aria-label="Diğer işlemler" disabled={busy || saving} onClick={()=>setPanel("more")}>•••</button>
+        <button aria-label="Diğer işlemler" disabled={busy || saving || !!warning} onClick={()=>setPanel("more")}>•••</button>
       </header>
       {menu.partiAktif && <div className="hs-row hs-party">
         <small>{menu.tumMenu ? "Tüm menü" : "Parti · "+menu.partiAdet+" ürün"}</small>
@@ -156,10 +207,11 @@ export default function HizliSiparis({ menu, order, items, where, uyeAdi, custom
       </div>}
       <div className="hs-body">
         <div className="hs-products">
+          {warning && <button className="hs-error" onClick={()=>setPanel("bill")}>Kaydı kontrol et · Adisyonu aç</button>}
           {fiyatBekle && <div className="hs-row"><small>{fiyatHatasi?"Üye fiyatları alınamadı":"Üye fiyatları yükleniyor…"}</small>{fiyatHatasi && <button onClick={fiyatYenile}>Tekrar dene</button>}</div>}
-          <UrunSecici {...menu} kapali={locked || fiyatBekle} hizliMenu={katalog=><HizliMenu {...{menu,katalog,items,adet,fiyat}} busy={busy || saving || fiyatBekle}/>}/>
+          <UrunSecici {...menu} kapali={menu.kapali || cannotAdd} hizliMenu={katalog=><HizliMenu {...{menu,katalog,items,adet,fiyat,arama,setArama}} busy={cannotAdd}/>}/>
           {!menu.kapali && <div className="hs-qty">
-            <div className="hs-row"><small>Adet</small><small aria-live="polite">{saving?"Kaydediliyor…":adet>1?"Sıradaki ürün ×"+adet:""}</small></div>
+            <div className="hs-row"><small>Sıradaki ürün ×{adet}</small><small role="status">{saving?"Kaydediliyor…":""}</small></div>
             <div>{[1,2,3,4,5,6].map(n=><button key={n} aria-pressed={n===Math.min(adet,6)}
               onClick={()=>{if(n===6){setCustom("");setPanel("qty");}else setQty(n);}}>{n<6?n:adet>=6?adet:"6+"}</button>)}</div>
           </div>}
@@ -168,18 +220,13 @@ export default function HizliSiparis({ menu, order, items, where, uyeAdi, custom
           <div className="hs-ticket hs-scroll">
             <div className="hs-group-head"><b>Adisyon</b><small>{count} ürün</small></div>
             {!items.length && <small>Henüz ürün eklenmedi.</small>}
-            {items.map(it=><button key={it.id} onClick={onClose} disabled={saving || busy}>
-              <span>{it.quantity} × {it.product_name}
-                {it.selected_options && <small>{optionsText(it.selected_options)}</small>}
-                <small>{KALEM_DURUM[it.kitchen_status]}{it.is_takeaway?" · Paket":""}{it.is_treat?" · İkram":""}{Number(it.odenen_adet)>0?" · "+it.odenen_adet+" ödendi":""}</small>
-              </span><b>{tl(kalan(it)*it.final_price)}</b>
-            </button>)}
+            {bill}
           </div>
-          <div className="hs-summary" aria-live="polite">
-            {undo && <button aria-label="Son eklemeyi geri al" disabled={locked} onClick={onUndo} className="hs-undo">↶</button>}
-            <button className="hs-info" onClick={onClose} disabled={busy || saving} aria-label="Adisyonu düzenle">
-              <span>{last?last.quantity+" × "+last.product_name:"Adisyon"}<small>{count} ürün · {items.some(i=>i.odenen_adet>0)?"Kalan":"Toplam"} ›</small></span>
-              <b>{tl(tutar)}</b>
+          {last && <Satir compact it={last} {...lineProps}/>}
+          <div className="hs-summary">
+            <button className="hs-info" onClick={()=>setPanel("bill")} disabled={busy} aria-label="Adisyonu düzenle">
+              <span>Adisyon ›<small>{count} ürün{items.some(i=>i.odenen_adet>0)?" · Kalan":""}</small></span>
+              <b aria-live="polite">{tl(tutar)}</b>
             </button>
             {tutar>0 && !menu.kapali && <button className="hs-debt" disabled={locked} onClick={()=>onPayment("debt")}><span>Hesaba yaz</span></button>}
           </div>
@@ -194,8 +241,25 @@ export default function HizliSiparis({ menu, order, items, where, uyeAdi, custom
           {armed && <small className="hs-warn">{armed==="card"?"Kart":"Nakit"} · {tl(tutar)} için yeniden dokun</small>}
         </aside>
       </div>
+      {leaving && <div className="hs-mask"><section className="hs-dialog" role="status">
+        <strong>Kaydedip dönülüyor…</strong>
+        <button onClick={onStay}>Siparişte kal</button>
+      </section></div>}
       {panel && <div className="hs-mask" onClick={e=>{if(e.target===e.currentTarget && panel!=="name")close();}}>
-        {panel==="name" && <KisiSec {...{order,customers,storeIds,items,onOpen}} onClose={close} onSave={onName}/>}
+        {panel==="bill" && <section className="hs-dialog hs-bill" aria-label="Adisyon">
+          <div className="hs-row"><strong>Adisyon · {count} ürün</strong>
+            <button onClick={close}>Geri</button></div>
+          {warning && <div className="hs-error" role="alert"><b>Kaydı kontrol et</b><br/>{warning}</div>}
+          {!items.length && <p>Henüz ürün eklenmedi.</p>}
+          {bill}
+          <div className="hs-row"><span>{items.some(i=>i.odenen_adet>0)?"Kalan":"Toplam"}</span><strong>{tl(tutar)}</strong></div>
+          {warning ? <button className="hs-primary" onClick={()=>{onReview();close();}}>Adisyonu kontrol ettim</button> : <>
+            <button className="hs-primary" onClick={close}>Ürünlere dön</button>
+            {undo && undoCount>0 && adetDegisebilir(undo) && <button disabled={locked} onClick={onUndo}>Son eklemeyi geri al · {undoCount} × {undo.product_name}</button>}
+            <button disabled={busy || saving} onClick={onClose}>Gelişmiş işlemler</button>
+          </>}
+        </section>}
+        {panel==="name" && <KisiSec closeRef={nameClose} {...{order,customers,storeIds,items,onOpen}} onClose={close} onSave={onName}/>}
         {panel==="qty" && <form className="hs-dialog" onSubmit={e=>{e.preventDefault();const n=Number(custom);if(Number.isInteger(n)&&n>0&&n<=99)setQty(n);}}>
           <div className="hs-row"><strong>Adet seç</strong><button type="button" onClick={close}>Vazgeç</button></div>
           <div className="hs-choices">{[6,7,8,9,10,12].map(n=><button type="button" key={n} onClick={()=>setQty(n)}>{n}</button>)}</div>
@@ -204,7 +268,8 @@ export default function HizliSiparis({ menu, order, items, where, uyeAdi, custom
         </form>}
         {panel==="more" && <div className="hs-dialog">
           <div className="hs-row"><strong>Diğer işlemler</strong><button onClick={close}>Kapat</button></div>
-          <button onClick={onClose}>Adisyonu düzenle</button>
+          <button onClick={()=>setPanel("bill")}>Adisyonu düzenle</button>
+          <button onClick={onClose}>Gelişmiş işlemler</button>
           <button disabled={locked} onClick={()=>{menu.onTakeaway(!menu.takeawayMode);close();}}>Paket {menu.takeawayMode?"· Açık ✓":"· Kapalı"}</button>
           <button onClick={extra}>Sipariş notu ve üye</button>
           <button disabled={locked || !(tutar>0)} onClick={()=>onPayment("")}>Diğer ödeme · Puan ve indirim</button>
