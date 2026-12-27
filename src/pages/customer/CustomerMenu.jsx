@@ -1060,7 +1060,7 @@ export default function CustomerMenu() {
   const etkinlikOku = async (zorla = false) => {
     let sira = 0;   // yalniz GERCEKTEN okuyan cagri sira alir (asagida)
     const today = new Date(Date.now() + 3 * 3600 * 1000).toISOString().slice(0, 10); // TR gunu
-    const alanlar = "id,name,subtitle,date,time,genre,access_type,capacity,approved_count,rules,rules_en,rules_ru,note";
+    const alanlar = "id,name,subtitle,date,time,genre,access_type,capacity,approved_count,rules,rules_en,rules_ru,note" + (PROFIL === "nip" ? ",poster_thumb,time_end" : "");
     try {
       // Kaynak sunucuya sorulur; zorla ("Tekrar dene" ya da sunucu "etkinlik
       // yok" dedi) ise onbellek kullanilmaz. Soru cevapsiz kalirsa bu cihazda
@@ -1288,6 +1288,8 @@ export default function CustomerMenu() {
   const postTitle = (p) => (lang === "en" && p?.title_en) ? p.title_en : (lang === "ru" && p?.title_ru) ? p.title_ru : p?.title;
   const postBody = (p) => (lang === "en" && p?.body_en) ? p.body_en : (lang === "ru" && p?.body_ru) ? p.body_ru : p?.body;
   const dateLocale = lang === "en" ? "en-GB" : lang === "ru" ? "ru-RU" : "tr-TR";
+  const etkinlikSaati = ev => ev.time ? " · " + ev.time + (ev.time_end ? "–" + ev.time_end : "") : "";
+  const etkinlikAfisi = ev => PROFIL === "nip" && /^https:\/\/(?:order\.notinparis\.me\/events\/|cdn\.shopify\.com\/s\/files\/1\/0780\/3869\/6229\/files\/)/i.test(ev.poster_thumb || "") ? ev.poster_thumb : null;
   const fmtDay = (d) => { try { return new Date(d + "T12:00:00").toLocaleDateString(dateLocale, { weekday: "short", day: "numeric", month: "short" }); } catch (e) { return d; } };
 
   const load = async () => {
@@ -2651,13 +2653,18 @@ export default function CustomerMenu() {
               {(feeds.events || []).map((ev, i) => (
                 <button key={ev.id || i} type="button" onClick={() => rezAc(ev)}
                    style={{display:"flex",alignItems:"center",gap:10,width:"100%",minHeight:56,padding:"14px 2px",background:"none",border:"none",borderBottom:"1px solid #f0f0f0",textAlign:"left",color:"#000",cursor:"pointer",fontFamily:"inherit"}}>
+                  {etkinlikAfisi(ev) && (
+                    <img src={etkinlikAfisi(ev)} alt="" loading="lazy" decoding="async"
+                      style={{display:"block",width:56,height:76,objectFit:"contain",flexShrink:0}}
+                      onError={e => { e.currentTarget.style.display = "none"; }} />
+                  )}
                   <div style={{flex:1,minWidth:0}}>
                     <div style={{fontSize:15,fontWeight:800,lineHeight:1.3}}>
                       {ev.name}
                       {ev.subtitle && <span style={{fontSize:11,fontWeight:600,color:"#666666",marginLeft:6}}>{ev.subtitle}</span>}
                     </div>
                     <div style={{fontSize:12,color:"#666",marginTop:3}}>
-                      {fmtDay(ev.date)}{ev.time ? " · " + ev.time : ""}{ev.genre ? " · " + ev.genre : ""}
+                      {fmtDay(ev.date)}{etkinlikSaati(ev)}{ev.genre ? " · " + ev.genre : ""}
                     </div>
                     {ev.giris_ucreti !== undefined && (!ev.access_type || ev.access_type === "open") && (
                       <div style={{fontSize:12,color:Number(ev.giris_ucreti) > 0 ? "#000" : "#666",fontWeight:Number(ev.giris_ucreti) > 0 ? 700 : 500,marginTop:2}}>{girisMetni(ev)}</div>
@@ -3131,10 +3138,19 @@ export default function CustomerMenu() {
                 <div style={{display:"flex",alignItems:"flex-start",gap:10}}>
                   <div style={{flex:1,minWidth:0}}>
                     <div style={{fontSize:18,fontWeight:800,marginBottom:2}}>{rezForm.ev.name}</div>
-                    <div style={{fontSize:12.5,color:"#666666",marginBottom:16}}>{fmtDay(rezForm.ev.date)}{rezForm.ev.time ? " · " + rezForm.ev.time : ""}{rezForm.ev.genre ? " · " + rezForm.ev.genre : ""}</div>
+                    <div style={{fontSize:12.5,color:"#666666",marginBottom:16}}>{fmtDay(rezForm.ev.date)}{etkinlikSaati(rezForm.ev)}{rezForm.ev.genre ? " · " + rezForm.ev.genre : ""}</div>
                   </div>
                   <button onClick={() => !rezForm.busy && setRezForm(null)} aria-label={L("Kapat","Close","Закрыть")} style={{width:44,height:44,margin:"-10px -10px 0 0",background:"none",border:"none",cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0,color:"#000"}}><Ikon ad="kapat" boy={18}/></button>
                 </div>
+                {etkinlikAfisi(rezForm.ev) && (
+                  <a href={etkinlikAfisi(rezForm.ev)} target="_blank" rel="noopener noreferrer"
+                    aria-label={L("Afişi büyüt","View full poster","Открыть афишу") + " · " + rezForm.ev.name}
+                    style={{display:"block",marginBottom:14}}>
+                    <img src={etkinlikAfisi(rezForm.ev)} alt={rezForm.ev.name} decoding="async"
+                      style={{display:"block",width:"100%",height:"auto",maxHeight:"44vh",objectFit:"contain"}}
+                      onError={e => { e.currentTarget.parentElement.style.display = "none"; }} />
+                  </a>
+                )}
                 {rezForm.ev.note && (
                   <div style={{fontSize:12.5,color:"#444",lineHeight:1.5,background:"#f7f7f7",borderRadius:12,padding:"10px 12px",marginBottom:12,whiteSpace:"pre-line"}}>{rezForm.ev.note}</div>
                 )}
