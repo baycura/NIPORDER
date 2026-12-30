@@ -580,6 +580,9 @@ olarak değiştirelim."
   gece 06:30 TR eski abonelik temizliği (nip-clean-push-subs cron).
   ⚠️ iPhone: yalnız ana ekrana eklenmiş (PWA) halde çalışır; Android Chrome direkt.
 - ✅ PWA: manifest.json + sw.js + ikonlar (Coolvetica "N"); uygulama ana ekrana eklenebilir.
+  İki manifest var (lib/anaEkran.js): müşteri sayfalarında `manifest.json` (açılış `/menu`),
+  panel sayfalarında `manifest-personel.json` (açılış `/`, ad "NIP Panel"). Kısayol hangi
+  taraftan eklendiyse orayı açar. Eski kısayol silinip yeniden eklenmeli.
 - ✅ Anormal fiyat artışı (%10+) artık sahibe Telegram'dan gidiyor (telegram fn v5,
   `price_alert` rotası — personel JWT korumalı; admin+viewer bağlı olanlara).
 - ✅ Google "rate us" linki gerçek işletme linkiyle değişti (share.google/AA07eYRVqpAoNFL8P).

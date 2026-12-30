@@ -1,4 +1,5 @@
-import { Routes, Route, Navigate } from "react-router-dom";
+import { useLayoutEffect } from "react";
+import { Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "./contexts/AuthContext.jsx";
 import LoginPage from "./pages/LoginPage.jsx";
 import CustomerMenu from "./pages/customer/CustomerMenu.jsx";
@@ -50,6 +51,8 @@ import DiscountsPage from "./pages/manager/DiscountsPage.jsx";
 import CorrectionsPage from "./pages/manager/CorrectionsPage.jsx";
 import MutfakRaporPage from "./pages/MutfakRaporPage.jsx";
 
+import { anaEkranAyarla } from "./lib/anaEkran.js";
+
 function PrivateRoute({ children, managerOnly = false, adminOnly = false, allowViewer = false, deny = [], yetki = null }) {
   const { session, staffUser, isManager, isAdmin, isViewer, loading } = useAuth();
   if (loading) return (
@@ -73,6 +76,9 @@ function PrivateRoute({ children, managerOnly = false, adminOnly = false, allowV
 
 function AppRoutes() {
   const { session, staffUser, isKitchen, isViewer } = useAuth();
+  // Ana ekran kisayolu bulunulan tarafi acsin (lib/anaEkran.js).
+  const { pathname } = useLocation();
+  useLayoutEffect(() => { anaEkranAyarla(pathname); }, [pathname]);
   const defaultRoute = isViewer ? "/hub" : isKitchen ? "/kitchen" : "/today";
   return (
     <Routes>
