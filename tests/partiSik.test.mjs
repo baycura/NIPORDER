@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { partiSikSirala, sabitler, sabitMi, sabitSiraDegisiklikleri, normalSik, partiSikIlk, satirBoyu, PARTI_SIK_LISTE, PARTI_SIK_IZGARA } from "../src/lib/partiSik.js";
+import { partiSikSirala, sabitler, sabitMi, sabitSiraDegisiklikleri, normalSik, partiSikIlk, satirBoyu, PARTI_SIK_LISTE, PARTI_SIK_IZGARA, SIK_DILIMLER, sikDilimi } from "../src/lib/partiSik.js";
 
 // Canli menunun kucuk bir kopyasi: Alkol (1) > Bira/Highball/Kokteyl/Shot,
 // Soguk Icecekler (2) > Mesrubatlar, Sicak Icecekler (3) > Kahveler.
@@ -139,6 +139,48 @@ test("normal Sik: tekrar yok, bos girdiler ve bilinmeyen kategori bozmaz", () =>
   assert.deepEqual(normalSik(null, null, null, null), []);
   assert.deepEqual(normalSik(tumMenu, nKat, [], [], 0), []);
   assert.deepEqual(adlar(normalSik([nu("x", "silinmis"), nu("y", "bira")], nKat, null, undefined, 8)), ["y", "x"]);
+});
+
+// ---------------------------------------------------------------------------
+// SAAT DILIMI — sahip: "Sık gündüz, akşam ve partide ayrı olmalı"
+// ---------------------------------------------------------------------------
+test("saat dilimi: 05:00-19:00 gunduz, 19:00-05:00 aksam", () => {
+  const d = (sa, dk = 0) => sikDilimi(sa * 60 + dk);
+  assert.equal(d(5), "gunduz"); assert.equal(d(10, 30), "gunduz"); assert.equal(d(18, 59), "gunduz");
+  assert.equal(d(19), "aksam"); assert.equal(d(23, 59), "aksam"); assert.equal(d(0), "aksam"); assert.equal(d(4, 59), "aksam");
+  assert.equal(sikDilimi(1440 + 600), "gunduz", "gun asimi sarilir");
+  assert.equal(sikDilimi(undefined), "aksam"); assert.equal(sikDilimi("x"), "aksam");
+  assert.deepEqual(SIK_DILIMLER.gunduz, { bas: 5, bit: 19 });
+  assert.deepEqual(SIK_DILIMLER.aksam, { bas: 19, bit: 5 }, "aksam gece yarisini asar; gunduzun bittigi saatte baslar");
+});
+
+test("normal Sik: saat diliminin cok satanlari en basta — gunduz kahve, aksam bira", () => {
+  const kendi = ["cortado"], genel = ["filtre", "bud50", "latte", "americano", "cortado", "su"];
+  const gunduz = normalSik(tumMenu, nKat, kendi, genel, 8, ["filtre", "latte", "americano"]);
+  assert.deepEqual(adlar(gunduz), ["filtre", "latte", "americano", "cortado", "bud50", "su", "budweiser", "hibiskus"]);
+  const aksam = normalSik(tumMenu, nKat, kendi, genel, 8, ["bud50", "budweiser", "su"]);
+  assert.deepEqual(adlar(aksam), ["bud50", "budweiser", "su", "cortado", "filtre", "latte", "americano", "hibiskus"]);
+  assert.equal(new Set(adlar(aksam)).size, 8, "dilimde ve genelde gecen urun bir kez");
+});
+
+test("normal Sik: dilim sirasi gelmediyse eski dort kademe aynen calisir", () => {
+  const eski = adlar(normalSik(tumMenu, nKat, ["cortado"], ["filtre", "bud50"], 8));
+  for (const bos of [null, undefined, []]) assert.deepEqual(adlar(normalSik(tumMenu, nKat, ["cortado"], ["filtre", "bud50"], 8, bos)), eski);
+});
+
+test("normal Sik: mekan siralarindan (dilim, genel) raf urunu girmez; calisanin kendi gecmisinden girer", () => {
+  const s = adlar(normalSik(tumMenu, nKat, [], ["tisort", "filtre"], 20, ["sort", "sabun", "latte", "kolye"]));
+  assert.deepEqual(s.slice(0, 2), ["latte", "filtre"]);
+  const icecek = tumMenu.filter(u => ["bira", "kahve", "cay", "mesrubat"].includes(u.category_id)).length;
+  for (const raf of ["tisort", "sort", "sabun"]) assert.ok(s.indexOf(raf) >= icecek, raf + " iceceklerden sonra");
+  assert.equal(s[s.length - 1], "kolye", "stogu biten en sonda");
+  assert.equal(adlar(normalSik(tumMenu, nKat, ["tisort"], [], 3, ["latte"]))[1], "tisort");
+});
+
+test("normal Sik: yatay tablette yirmi urun", () => {
+  const cok = Array.from({ length: 30 }, (_, i) => nu("u" + i, "kahve"));
+  assert.equal(normalSik(cok, nKat, [], [], PARTI_SIK_LISTE, ["u7", "u3"]).length, 20);
+  assert.deepEqual(adlar(normalSik(cok, nKat, [], [], PARTI_SIK_LISTE, ["u7", "u3"])).slice(0, 3), ["u7", "u3", "u0"]);
 });
 
 // ---------------------------------------------------------------------------

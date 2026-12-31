@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { uyar } from "../../lib/uyar.js";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { supabase } from "../../lib/supabase.js";
-import { hizliKayit, adetDegisebilir, tutarHesapla, kayitFarki, sikSirasi, genelSikSirasi } from "../../lib/hizliKayit.js";
+import { hizliKayit, adetDegisebilir, tutarHesapla, kayitFarki, sikSirasi, genelSikSirasi, dilimSikSirasi } from "../../lib/hizliKayit.js";
 import { happyHourPrices, hhSadeceUyeMi } from "../../lib/happyHour.js";
 import { optionsText, optionMod } from "../../lib/productOptions.js";
 import { useAuth } from "../../contexts/AuthContext.jsx";
@@ -12,7 +12,8 @@ import { PROFIL } from "../../lib/profil.js";
 import UrunSecici from "../../components/UrunSecici.jsx";
 import SayiGirisi from "../../components/SayiGirisi.jsx";
 import PartiKasa from "../../components/PartiKasa.jsx";
-import { partiDurumOku } from "../../lib/parti.js";
+import { partiDurumOku, istanbulAni } from "../../lib/parti.js";
+import { SIK_DILIMLER, sikDilimi } from "../../lib/partiSik.js";
 import { businessDayStart } from "../../lib/businessDay.js";
 import { useMasaustu, useGenisEkran, useDokunmatik } from "../../lib/ekran.js";
 import { misafirHesapAc } from "../../lib/misafirHesap.js";
@@ -106,7 +107,7 @@ export default function OrderDetailPage() {
     // gosteriyordu. Parti izgarasinda tahsilattan sonra siradaki hesap aynı
     // sayfada aciliyor; eski urun adi serit'te asili kalmasin.
     setSonEklenen(null);
-    const [{data:o}, {data:its}, {data:cats}, {data:prods}, {data:tabs}, {data:custs}, {data:stf}, frequentIds, genelIds, {data:hhRules}, {data:hhAyar}] = await Promise.all([
+    const [{data:o}, {data:its}, {data:cats}, {data:prods}, {data:tabs}, {data:custs}, {data:stf}, frequentIds, genelIds, dilimIds, {data:hhRules}, {data:hhAyar}] = await Promise.all([
       supabase.from("orders").select("*, stores:origin_store_id(slug, name)").eq("id", orderId).maybeSingle(),
       supabase.from("order_items").select("*").eq("order_id", orderId).order("created_at"),
       supabase.from("categories").select("*").eq("is_active", true).order("sort_order"),
@@ -116,6 +117,9 @@ export default function OrderDetailPage() {
       supabase.from("staff").select("id, name, role").eq("is_active", true),
       PROFIL==="nip" ? sikSirasi(supabase,staffUser?.id,businessDayStart().toISOString()) : [],
       PROFIL==="nip" ? genelSikSirasi(supabase,staffUser?.store_ids?.[0],businessDayStart().toISOString()) : [],
+      // Saat dilimi (gunduz / aksam) hesap ACILIRKEN belirlenir; ekran 19:00'u
+      // acik gecerse liste siradaki hesapta degisir.
+      PROFIL==="nip" ? dilimSikSirasi(supabase,staffUser?.store_ids?.[0],businessDayStart().toISOString(),SIK_DILIMLER[sikDilimi(istanbulAni(Date.now()).dakika)]) : [],
       supabase.from("happy_hour_rules").select("*").eq("is_active", true),
       supabase.from("app_settings").select("value").eq("key", "hh_sadece_uye").order("updated_at", { ascending: false }).limit(1),
     ]);
@@ -136,6 +140,7 @@ export default function OrderDetailPage() {
       setSikUrunler(frequentIds.slice(0,8).map(id=>prods.find(p=>p.id===id)).filter(Boolean));
       setSikSira(frequentIds);
       setGenelSira(genelIds);
+      setDilimSira(dilimIds);
     }
     setProducts(prods || []);
     setCustomers(custs || []);
@@ -539,6 +544,9 @@ export default function OrderDetailPage() {
   // calisanin kendi gecmisinden sonra gelir; parti menusunde "kalanlar" buna
   // gore dizilir (parti tableti ortak hesap, kendi gecmisi neredeyse bos).
   const [genelSira, setGenelSira] = useState([]);
+  // Mekanin BU SAAT DILIMINDE (gunduz / aksam) cok satanlari. Parti kapaliyken
+  // Sik'in ilk kademesi — lib/partiSik.js normalSik.
+  const [dilimSira, setDilimSira] = useState([]);
   const partiSira = genelSira.length ? genelSira : sikSira;
   useEffect(() => {
     if (!staffUser?.id || !products.length || PROFIL==="nip") return;
@@ -1275,7 +1283,7 @@ export default function OrderDetailPage() {
         <HizliSiparis key={orderId}
           menu={{products,categories,hhPrices:indirimAcik()?hhPrices:{},
             hhNot:hhSadeceUye && !order.customer_id && Object.keys(hhPrices).length ? "Happy hour yalnız üyelere. Önce üyeyi bağla." : "",
-            sikUrunler,sikSira,genelSira,partiSira,partiAktif,partiAdet,tumMenu,onTumMenu:setTumMenu,takeawayMode,onTakeaway:setTakeawayMode,
+            sikUrunler,sikSira,genelSira,dilimSira,partiSira,partiAktif,partiAdet,tumMenu,onTumMenu:setTumMenu,takeawayMode,onTakeaway:setTakeawayMode,
             prodSearch,onSearch:setProdSearch,selectedCat:hizliKat,onCat:setHizliKat,onAdd:urunEkle,
             kapali,parlayanId:parlayan}}
           {...{order,items,where,uyeAdi,customers}} storeIds={staffUser?.store_ids}

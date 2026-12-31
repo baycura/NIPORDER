@@ -511,24 +511,53 @@ olarak değiştirelim."
   alkol önde, soğuk içecek ve kahve sonda; kendi içinde mekânın çok
   satanları öne. Sabit liste Parti Menüsü ekranından yönetilir
   (`products.parti_sabit_sira`), ürün adı koda yazılmaz.
-- **Yatay tablette parti kasası (sahip, 31.12.2026):** liste görünümünde
-  ürünler 4 sütun, "Sık" 20 üründür ve 5 sıra kaydırmadan görünür (kutu boyu
-  ekrana göre ölçülür: `satirBoyu`); adisyon bölümü biraz daralır
-  (ekranın %29'u, 240–340 px). Kısa ekranda yazı küçülür, uzun ad tek satıra
-  iner ("…"). Parti kapalıyken, dikey tablette ve telefonda düzen değişmez.
-  Şerit (ızgara) görünümünde "Sık" 15 üründür: 5 sütun × 3 satır.
+- **Yatay tablette kasa (sahip, 31.12.2026):** liste görünümünde ürünler
+  4 sütun, "Sık" 20 üründür ve 5 sıra kaydırmadan görünür (kutu boyu ekrana
+  göre ölçülür: `satirBoyu`); adisyon bölümü biraz daralır (ekranın %29'u,
+  240–340 px). Kısa ekranda yazı küçülür, uzun ad tek satıra iner ("…").
+  Önce yalnız parti görünümündeydi; sahip aynı gün "normali de yap" dedi:
+  parti açık da olsa kapalı da olsa aynı düzen. Dikey tablette ve telefonda
+  düzen değişmez (2 sütun, "Sık" 8). Şerit (ızgara) görünümünde "Sık"
+  15 üründür: 5 sütun × 3 satır.
 - **Yenile düğmesi:** ana ekrana eklenen uygulamada tarayıcının yenile tuşu
   yok. Düğme üç yerde: panelin başı (kenar çubuğunda marka satırı, telefonda
   üst şerit), hızlı sipariş ekranında "•••" menüsü ("Sayfayı yenile"), şerit
   görünümünün başlığı. Sayfayı baştan yükler; oturum ve açık hesap kalır.
-- **Parti kapalıyken "Sık" (8 ürün):** çalışanın kendi en çok ekledikleri →
-  mekânın son 30 günde çok satanları (`nip_cok_satanlar`) → menünün başı.
-  Raf ürünleri (sabun, kolye, tişört) dolgu olmaz; gerçekten sık satılıyorsa
-  girer, stoğu bitmişse giremez. Kural: `src/lib/partiSik.js`.
+- **Parti kapalıyken "Sık" saat dilimine göre değişir** (sahip, 31.12.2026:
+  "gündüz, akşam ve partide ayrı olmalı; gündüz filtre, americano, latte,
+  cappuccino gidiyor"). Sıra: mekânın **o saat diliminde** çok satanları
+  (`nip_cok_satanlar_dilim`, son 60 gün) → çalışanın kendi en çok
+  ekledikleri → mekânın son 30 günde çok satanları (`nip_cok_satanlar`) →
+  menünün başı. İki dilim: **gündüz 05:00–19:00, akşam 19:00–05:00**
+  (satışta sıcak içecek 19:00'a kadar önde, 20:00'den sonra alkol). Saatler
+  `src/lib/partiSik.js` içinde (`SIK_DILIMLER`); dilim hesap açılırken
+  belirlenir. Yatay tablette 20, telefonda 8 ürün.
+- Raf ürünleri (sabun, kolye, tişört) dolgu olmaz ve mekân sıralarından
+  girmez (20 kutuluk tablette tişörtler içeceğin yerini alıyordu); yalnız
+  çalışanın kendi geçmişinde sık geçiyorsa girer, stoğu bitmişse giremez.
 - `nip_cok_satanlar` hesabın açıldığı mağazaya göre sayar (mutfak ürünleri
   PARIS hesabında satılınca PARIS'in listesine girer). Hesap ekranı bu
   listeyi en çok 1,5 sn bekler; gelmezse o seferlik çalışanın kendi sırasıyla
-  açılır, hata verirse 5 dakika yeniden sorulmaz.
+  açılır, hata verirse 5 dakika yeniden sorulmaz. Saat dilimi sırası da aynı
+  kurala uyar.
+
+### Sürüşler: Strava kulübünden Order'a (sahip, 2026-12-31)
+- Müşteri menüsündeki "Sürüş" sekmesi `ride_posts` tablosunu okur. Tablo
+  Strava kulübüyle (NOT IN PARIS, kulüp 1100024) **zamanlanmış görevle** eşit
+  tutulur: görev kulübün yaklaşan etkinliklerini okur, yorum katmadan
+  `nip_surus_strava_esitle(liste, tam)` fonksiyonuna verir. Kuralların hepsi
+  fonksiyonda (`20261231_surus_strava.sql`): yeni tarih eklenir, saat ya da
+  taşınan tarih güncellenir, Strava'dan kaybolan (ya da başlığına
+  "cancelled / iptal" yazılan) sürüş iptal edilir, yeniden görünürse açılır.
+- Tekrarlayan etkinlik (Easy Coffee Ride) her tarih için ayrı satırdır:
+  eşleme `strava_grup` + tarih üzerinden. 45 gün ilerisine kadar yazılır.
+- Sahibin panelden düzelttiği başlık, not, kontenjan, buluşma yeri ezilmez;
+  panelden iptal edilen sürüş eşitlemeyle geri açılmaz. Strava'da olmayan,
+  elle girilmiş sürüşe dokunulmaz.
+- Yanlış iptale karşı (Strava'dan **kaybolan** sürüşlerde; başlığına iptal
+  yazılan hemen kapanır): boş liste, bir turda 3'ten fazla kayıp ya da o
+  aralıktaki sürüşlerin yarısından fazlasının kaybı iptal ETTİRMEZ, rapora
+  "görünmüyor" diye yazılır. Bugünün sürüşü listeden düşse de iptal sayılmaz.
 
 ## Cihazlar
 - Ortak tablet (kasa/mutfak) + her personelin kendi telefonu.
