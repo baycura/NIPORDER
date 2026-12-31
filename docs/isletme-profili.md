@@ -554,7 +554,8 @@ olarak değiştirelim."
 - Sahibin panelden düzelttiği başlık, not, kontenjan, buluşma yeri ezilmez;
   panelden iptal edilen sürüş eşitlemeyle geri açılmaz. Strava'da olmayan,
   elle girilmiş sürüşe dokunulmaz.
-- Yanlış iptale karşı: boş liste, bir turda 3'ten fazla kayıp ya da o
+- Yanlış iptale karşı (Strava'dan **kaybolan** sürüşlerde; başlığına iptal
+  yazılan hemen kapanır): boş liste, bir turda 3'ten fazla kayıp ya da o
   aralıktaki sürüşlerin yarısından fazlasının kaybı iptal ETTİRMEZ, rapora
   "görünmüyor" diye yazılır. Bugünün sürüşü listeden düşse de iptal sayılmaz.
 

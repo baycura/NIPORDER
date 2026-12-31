@@ -28,15 +28,18 @@
 -- yeri yalniz satir ILK eklenirken yazilir. Sonraki turlar yalniz saati ve
 -- tarihi (etkinlik tasindiysa) gunceller.
 --
--- IPTAL: Strava'da artik gorunmeyen (ya da basligina "cancelled / iptal"
--- yazilan), tarihi yarin ve sonrasi olan bir surus 'cancelled' yapilir (musteri menusu iptal surusu gostermez; panelden geri acilir). Yanlis
+-- IPTAL: basligina "cancelled / iptal" yazilan surus hemen 'cancelled' yapilir
+-- (musteri menusu iptal surusu gostermez). Strava'da artik gorunmeyen, tarihi
+-- yarin ve sonrasi olan surus de iptal edilir, ama burada korumali: yanlis
 -- iptali onlemek icin: liste bos ise, ucten fazla surus birden kaybolduysa ya
 -- da kaybolanlar o araliktaki Strava suruslerinin yarisindan fazlaysa (yarim
 -- okunmus liste boyle gorunur) HICBIRI iptal edilmez, yalniz rapora yazilir.
 -- Gorev listenin tamamini okudugunu soylemediyse listenin son gunu ve sonrasi
 -- icin iptal dusunulmez. Esitlemenin iptal ettigi surus Strava'da yeniden
 -- gorunurse kendiliginden acilir (strava_iptal isareti); sahibin panelden
--- iptal ettigi surus acilmaz.
+-- iptal ettigi surus acilmaz. Sahip, esitlemenin kapattigi bir surusu panelden
+-- acarsa isaret silinir: sonraki iptal artik sahibindir. Etkinlik Strava'da hala
+-- yoksa sonraki tur surusu yine kapatir (Strava bagli surus Strava'yi izler).
 --
 -- Yalniz EKLEME; tekrar calistirilabilir. Geri alma:
 --   drop function if exists public.nip_surus_strava_esitle(jsonb, boolean);
@@ -100,7 +103,10 @@ declare
   c_kulup   constant text := '1100024';
   c_magaza  constant uuid := 'c3c6e0c7-1821-4edd-993d-ad960cfbc452';
   c_ileri   constant integer := 45;        -- kac gun ilerisine kadar yazilir
-  c_iptal   constant integer := 3;         -- bir turda en cok kac iptal
+  c_iptal   constant integer := 3;         -- bir turda en cok kac KAYIP iptal edilir
+  -- ~* 'i' ile yalniz 'I' esler; Turkce 'İ' (U+0130) ayrica yazilir.
+  -- Sozcuk siniri: "Cancellara" iptal degildir.
+  c_iptal_desen constant text := '\mcancel(ed|led|lation)?\M|[iİ]ptal';
   v_bugun   date := (now() at time zone 'Europe/Istanbul')::date;
   v_son     date;                          -- listenin kapsadigi son gun
   e         record;
@@ -122,6 +128,11 @@ begin
 
   -- Ayni anda iki tur calismasin (ayni surus iki kez eklenmesin).
   perform pg_advisory_xact_lock(hashtext('nip_surus_strava_esitle'));
+
+  -- Panelden yeniden acilan surusun eski isareti kalmasin (panel yalniz status
+  -- yazar): kalirsa sahibin sonraki iptalini esitleme geri acardi.
+  update public.ride_posts set strava_iptal = null
+   where strava_iptal is not null and status <> 'cancelled';
 
   create temporary table if not exists _nip_surus_olay (
     grup text, gun date, saat text, baslik text, aciklama text, adres text,
@@ -175,7 +186,16 @@ begin
      where o.gun >= v_bugun and o.gun <= v_bugun + c_ileri
      order by o.gun, o.saat, o.grup
   loop
-    if e.baslik ~* '(cancel|iptal)' then
+    if e.baslik ~* c_iptal_desen then
+      -- Acik iptal: etkinlik listede duruyor, yarim okuma belirtisi degil;
+      -- asagidaki "en cok 3 / en cok yarisi" korumasina girmez.
+      for r in
+        update public.ride_posts set status = 'cancelled', strava_iptal = now()
+         where strava_grup = e.grup and ride_date = e.gun and status in ('open', 'full')
+        returning *
+      loop
+        v_iptal := v_iptal || jsonb_build_object('id', r.id, 'baslik', r.title, 'tarih', r.ride_date);
+      end loop;
       v_atlandi := v_atlandi || jsonb_build_object('neden', 'baslikta iptal yaziyor', 'baslik', left(e.baslik, 80), 'tarih', e.gun);
       continue;
     end if;
@@ -250,15 +270,14 @@ begin
        -- listesinden dusurur, iptal oldugu anlamina gelmez.
        and p.ride_date > v_bugun and p.ride_date <= v_son
        and not exists (select 1 from _nip_surus_olay o
-                        where o.grup = p.strava_grup and o.gun = p.ride_date
-                          and o.baslik !~* '(cancel|iptal)');
+                        where o.grup = p.strava_grup and o.gun = p.ride_date);
     select count(*) into v_adet from public.ride_posts p
      where p.strava_grup is not null and p.status = 'open'
        and p.ride_date > v_bugun and p.ride_date <= v_son;
     if jsonb_array_length(v_yok) between 1 and c_iptal and jsonb_array_length(v_yok) * 2 <= v_adet then
       update public.ride_posts p set status = 'cancelled', strava_iptal = now()
        where p.id in (select (x ->> 'id')::uuid from jsonb_array_elements(v_yok) x) and p.status = 'open';
-      v_iptal := v_yok; v_yok := '[]'::jsonb;
+      v_iptal := v_iptal || v_yok; v_yok := '[]'::jsonb;
     end if;
   end if;
 

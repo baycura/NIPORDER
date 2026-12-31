@@ -34,15 +34,16 @@
 /* YATAY TABLET (.hs-yogun, HizliSiparis.jsx; parti acik ya da kapali): soldan saga 4 sutun,
    yukaridan asagi 5 sira; adisyon biraz dar. Kart boyu ekrandan olculur (--hs-kart).
    Iki satir isim + fiyat satiri (adet rozetiyle 20px) sigsin diye uc kademe:
-   88px ve ustu oldugu gibi; 78-87px (.hs-orta) yazi 15px; 78px alti (.hs-dar) isim tek satir. */
+   88px ve ustu oldugu gibi; 78-87px (.hs-orta) yazi 15px; 78px alti (.hs-dar) isim tek satir.
+   --hs-kart alt sinirdir: icerik yine de sigmazsa (iki satira sarilan fiyat, stok satiri)
+   o sira uzar ve liste biraz kayar; urunun adi hicbir zaman kesilmez. */
 .hs-yogun .hs-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
 .hs-yogun .hs-side{width:clamp(240px,29%,340px)}
 .hs-yogun .hs-olcu .hs-grid .hs-product{min-height:var(--hs-kart);padding-block:9px;gap:3px}
 .hs-yogun .hs-olcu.hs-orta .hs-grid .hs-product{font-size:15px;padding-block:8px}
 .hs-yogun .hs-olcu.hs-dar .hs-grid .hs-product{font-size:15px;padding-block:6px}
-.hs-yogun .hs-olcu .hs-grid.hs-sabit .hs-product{min-height:0;height:var(--hs-kart);overflow:hidden}
-.hs-yogun .hs-olcu .hs-grid.hs-sabit .hs-product>span:first-child{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;flex:0 1 auto;min-height:0}
-.hs-yogun .hs-olcu .hs-grid.hs-sabit .hs-product>*:not(:first-child){flex:none}
+.hs-yogun .hs-olcu .hs-grid.hs-sabit .hs-product>span:first-child{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.hs-yogun .hs-olcu .hs-grid.hs-sabit .hs-product>*{flex:none}
 .hs-yogun .hs-olcu .hs-grid.hs-sabit .hs-ekli>span:first-child,.hs-yogun .hs-olcu.hs-dar .hs-grid.hs-sabit .hs-product>span:first-child{-webkit-line-clamp:1}
 .hs-grid .hs-product:disabled{opacity:.95}
 .hs-grid .hs-added{border-color:var(--lime);background:#242b1e}

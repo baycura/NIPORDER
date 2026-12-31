@@ -37,10 +37,13 @@ returns table (
 )
 language sql stable security invoker set search_path to 'public' as
 $$
+  -- Esikte COALESCE degil CASE: coalesce RLS altinda "sizdirmaz" sayilmaz, tarih
+  -- sarti is_staff()'tan sonraya kalir ve butun gecmis taranir (45 bin hesapta
+  -- 1,4 sn; CASE ile 0,2 sn). Ayni tuzak: 20261231_cok_satanlar.sql.
   with a as (
     select least(greatest(coalesce(p_bas, 0), 0), 23)  as bas,
            least(greatest(coalesce(p_bit, 24), 0), 24) as bit,
-           now() - make_interval(days => least(greatest(coalesce(p_gun, 60), 1), 90)) as esik
+           now() - make_interval(days => least(greatest(case when p_gun is null then 60 else p_gun end, 1), 90)) as esik
   )
   select oi.product_id, count(*)::bigint as adet
     from a
