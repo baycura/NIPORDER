@@ -145,11 +145,14 @@ export default function PartiKasa({
 
   return (
     <div style={{ position: "fixed", inset: 0, background: ZEMIN, color: METIN, display: "flex", gap: 12, padding: 12, zIndex: 50 }}>
+      {/* ODEME ALINIRKEN ekran kilitli: o arada dokunulan urun, +/− ya da baska
+          hesap kapanan hesaba karisirdi. Kisa surer; siradaki hesap acilinca kalkar. */}
+      {tahsilBusy && <div data-kilit style={{ position: "absolute", inset: 0, zIndex: 5, background: "rgba(10,10,10,.35)", cursor: "wait" }} />}
       {/* ---------------- SOL: urun seritleri ---------------- */}
       <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 10 }}>
         <div style={{ height: 58, flexShrink: 0, background: PANEL, border: "1px solid " + CIZGI, borderRadius: 12,
                       display: "flex", alignItems: "center", gap: 11, padding: "0 14px" }}>
-          <button onClick={() => navigate("/tables")} aria-label="Masalara dön"
+          <button onClick={() => navigate("/tables")} disabled={tahsilBusy} aria-label="Masalara dön"
             style={{ ...hayaletDugme, padding: "0 11px" }}><Ikon ad="oksol" boy={14} /></button>
           <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: 24, fontWeight: 800, letterSpacing: "-0.4px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -281,8 +284,8 @@ export default function PartiKasa({
           {/* Siradaki musteriyi IZGARADAN acar: numarayi kendi verir, masa
               listesine ugramaz. Tezgah satisi pesi sira geldigi icin aradaki
               iki ekran degisimi en pahali gezinmeydi. */}
-          <button onClick={async () => { if (yeniBusy || !onYeniHesap) return; setYeniBusy(true); await onYeniHesap(); setYeniBusy(false); }}
-            disabled={yeniBusy}
+          <button onClick={async () => { if (yeniBusy || tahsilBusy || !onYeniHesap) return; setYeniBusy(true); await onYeniHesap(); setYeniBusy(false); }}
+            disabled={yeniBusy || tahsilBusy}
             style={{ flexShrink: 0, fontSize: 11, fontWeight: 800, borderRadius: 18, padding: "8px 10px", whiteSpace: "nowrap",
                      background: "#0C0C0C", color: "#6E6A66", border: "1px dashed " + CIZGI,
                      cursor: yeniBusy ? "wait" : "pointer", fontFamily: "inherit" }}>
