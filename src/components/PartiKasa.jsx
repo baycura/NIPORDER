@@ -34,7 +34,7 @@ const ZEMIN = "#0A0A0A", PANEL = "#161616", CIZGI = "#2A2A2A", METIN = "#F0EDE8"
 
 export default function PartiKasa({
   order, items = [], products = [], categories = [], hhPrices = {},
-  onEkle, onAdet, onOdeme, onTahsil, tahsilBusy = false, onYeniHesap, kapali = false,
+  onEkle, onAdet, onOdeme, onTahsil, tahsilBusy = false, tahsilYontem = null, onYeniHesap, kapali = false,
   ikramKapanir = false, onIkramKapat,
   sonEklenen, sonKalem, onSonAdet, onGeriAl,
   partiAdet = 0, tumMenu = false, onTumMenu, sikSira = [],
@@ -125,35 +125,14 @@ export default function PartiKasa({
   const toplam = order?.total || 0;
   const tahsilEdilebilir = items.length > 0 && !kapali;
 
-  // TAHSILAT ONAYI iki asamali dugme, native confirm() DEGIL.
-  // confirm() iPad'de ekranin ORTASINDA aciliyor: parmagi sag alt kosedeki
-  // dugmeden 600px oteye goturup kucuk bir "Tamam"a nisan almak gerekiyor.
-  // Gece elli kez yapilacak is icin yanlis. Burada ilk dokunus dugmeyi
-  // KURAR (yazi ve renk degisir), ikinci dokunus ayni yerde tahsil eder.
-  // Yanlislikla dokunulursa dort saniyede kendiliginden geri doner; hesap
-  // degisirse (biri urun eklediyse) kurulum ANINDA duser — eski tutari
-  // onaylama ihtimali kalmasin.
-  //
-  // CIFT DOKUNUS: hizli iki dokunus kurulumu ATLAYIP tahsil ediyordu (React
-  // ilk dokunusun durumunu ikinciden once islemeye yetisiyor). Kurulumdan
-  // sonraki 450 ms icindeki dokunus onay sayilmaz.
-  const [kurulu, setKurulu] = useState(null); // "card" | "cash" | null
-  const kurulumAni = useRef(0);
+  // TEK DOKUNUS (sahip, 31.12.2026: "onay istemeden direkt ödeme almak").
+  // Eskiden ilk dokunus dugmeyi kurar, ikincisi tahsil ederdi. Cift dokunusa
+  // karsi sayfa kilitlidir (hizliTahsil); siradaki hesap bos acildigi icin
+  // fazladan dokunus "Sepet boş" dugmesine denk gelir.
   const [yeniBusy, setYeniBusy] = useState(false);
-  useEffect(() => { setKurulu(null); }, [toplam, items.length, order?.id]);
-  useEffect(() => {
-    if (!kurulu) return;
-    const z = setTimeout(() => setKurulu(null), 4000);
-    return () => clearTimeout(z);
-  }, [kurulu]);
   const tahsilBas = (yontem) => {
     if (!tahsilEdilebilir || tahsilBusy) return;
-    if (kurulu === yontem) {
-      if (Date.now() - kurulumAni.current < 450) return;
-      setKurulu(null); onTahsil && onTahsil(yontem); return;
-    }
-    kurulumAni.current = Date.now();
-    setKurulu(yontem);
+    onTahsil && onTahsil(yontem);
   };
   const toplamAdet = items.reduce((s, i) => s + (i.quantity || 0), 0);
   const baslik = order?.customer_name || where || "Hesap";
@@ -371,30 +350,27 @@ export default function PartiKasa({
         <button onClick={() => tahsilBas("card")} disabled={!tahsilEdilebilir || tahsilBusy}
           style={{ height: 58, flexShrink: 0, borderRadius: 13, border: "none", fontSize: 16, fontWeight: 800,
                    fontFamily: "inherit", cursor: tahsilEdilebilir && !tahsilBusy ? "pointer" : "not-allowed",
-                   background: !tahsilEdilebilir || tahsilBusy ? "#2A2A2A" : kurulu === "card" ? "#C87A6A" : "#fff",
-                   color: !tahsilEdilebilir || tahsilBusy ? "#777" : kurulu === "card" ? "#0A0A0A" : "#000" }}>
+                   background: !tahsilEdilebilir || tahsilBusy ? "#2A2A2A" : "#fff",
+                   color: !tahsilEdilebilir || tahsilBusy ? "#777" : "#000" }}>
           {items.length === 0 ? "Sepet boş"
-            : tahsilBusy ? "Tahsil ediliyor…"
-            : kurulu === "card" ? `Onayla — kart · ${tl(toplam)}`
+            : tahsilBusy && tahsilYontem !== "cash" ? "Tahsil ediliyor…"
             : `Kart ile al · ${tl(toplam)}`}
         </button>
         <div style={{ display: "flex", gap: 7, flexShrink: 0 }}>
           <button onClick={() => tahsilBas("cash")} disabled={!tahsilEdilebilir || tahsilBusy}
             style={{ flex: 1, height: 44, borderRadius: 11, fontSize: 13, fontWeight: 800, fontFamily: "inherit",
-                     background: kurulu === "cash" ? "#C87A6A" : "#0C0C0C",
-                     border: "1px solid " + (kurulu === "cash" ? "#C87A6A" : CIZGI),
-                     color: kurulu === "cash" ? "#0A0A0A" : tahsilEdilebilir ? "#C9C4BE" : "#55514D",
+                     background: "#0C0C0C",
+                     border: "1px solid " + CIZGI,
+                     color: tahsilEdilebilir ? "#C9C4BE" : "#55514D",
                      cursor: tahsilEdilebilir && !tahsilBusy ? "pointer" : "not-allowed" }}>
-            {kurulu === "cash" ? `Onayla — nakit · ${tl(toplam)}` : "Nakit"}
+            {tahsilBusy && tahsilYontem === "cash" ? "Tahsil ediliyor…" : "Nakit"}
           </button>
-          {kurulu !== "cash" && (
-            <button onClick={onOdeme} disabled={items.length === 0}
-              style={{ flex: 1, height: 44, background: "#0C0C0C", border: "1px solid " + CIZGI, borderRadius: 11,
-                       color: items.length ? "#C9C4BE" : "#55514D", fontSize: 13, fontWeight: 800,
-                       cursor: items.length ? "pointer" : "not-allowed", fontFamily: "inherit" }}>
-              Diğer ödeme
-            </button>
-          )}
+          <button onClick={onOdeme} disabled={items.length === 0 || tahsilBusy}
+            style={{ flex: 1, height: 44, background: "#0C0C0C", border: "1px solid " + CIZGI, borderRadius: 11,
+                     color: items.length ? "#C9C4BE" : "#55514D", fontSize: 13, fontWeight: 800,
+                     cursor: items.length ? "pointer" : "not-allowed", fontFamily: "inherit" }}>
+            Diğer ödeme
+          </button>
         </div>
         </>)}
       </div>

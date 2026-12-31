@@ -519,6 +519,11 @@ olarak değiştirelim."
   parti açık da olsa kapalı da olsa aynı düzen. Dikey tablette ve telefonda
   düzen değişmez (2 sütun, "Sık" 8). Şerit (ızgara) görünümünde "Sık"
   15 üründür: 5 sütun × 3 satır.
+- **Partide ödeme tek dokunuş (sahip, 31.12.2026):** parti açıkken Kart ya
+  da Nakit onay sormadan hesabın tamamını alır; masalara dönülmez, sıradaki
+  müşterinin boş hesabı aynı ekranda açılır, alınan tutar üstte kısa yazıyla
+  görünür. Ürün o an kaydediliyorsa ödeme kayıt bitince alınır. Parti
+  kapalıyken ve hesap detayında iki dokunuş ve listeye dönüş aynen durur.
 - **Yenile düğmesi:** ana ekrana eklenen uygulamada tarayıcının yenile tuşu
   yok. Düğme üç yerde: panelin başı (kenar çubuğunda marka satırı, telefonda
   üst şerit), hızlı sipariş ekranında "•••" menüsü ("Sayfayı yenile"), şerit
