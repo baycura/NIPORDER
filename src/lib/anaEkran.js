@@ -6,12 +6,20 @@
 //
 // Cozum: iki manifest. Musteri sayfalarinda /manifest.json (acilis /menu),
 // personel ve yonetim sayfalarinda /manifest-personel.json (acilis "/": giris
-// yapilmissa role gore ana sayfa, yapilmamissa giris ekrani). Sayfa degistikce
-// <link rel="manifest"> ve iPhone'un kisayol adi guncellenir; tarayici manifest'i
-// kisayol eklenirken okur.
+// yapilmissa role gore ana sayfa, yapilmamissa giris ekrani).
 //
-// Onceden eklenmis kisayol kendi kaydini tasir: silinip panelden yeniden
-// eklenmesi gerekir.
+// ASIL KARAR index.html'deki "ana-ekran" satirinda, sayfa OKUNURKEN verilir.
+// Safari (15.4+) sayfadaki ilk manifest baglantisini sayfa okunurken bir kez
+// yukler ve o sayfa boyunca saklar; href'i sonradan degistirmek ise yaramaz.
+// Ilk duzeltme yalniz buradaki React etkisine dayaniyordu, iPad'de calismadi.
+// Buradaki etki (anaEkranAyarla) Chrome/Android'de uygulama ici gecisler ve
+// iPhone'un kisayol adi icin kalir. Kural iki yerde de AYNI olmali:
+// tests/anaEkran.test.mjs ikisini karsilastirir.
+//
+// Onceden eklenmis kisayol kendi kaydini tasir: silinmeli, panel sayfasi
+// Safari'de once YENILENMELI (ya da yeni sekmede acilmali), sonra kisayol
+// yeniden eklenmeli. Guncellemeden once acik kalan sekme eski manifest'i
+// tasir; uygulama icinde sayfa degistirmek yetmez.
 //
 // /mutfak-rapor kendi girisi olan ayri bir sayfa; eski davranisinda birakildi.
 import { MARKA } from "./profil.js";
@@ -19,7 +27,12 @@ import { MARKA } from "./profil.js";
 export const MANIFEST_MUSTERI = "/manifest.json";
 export const MANIFEST_PERSONEL = "/manifest-personel.json";
 
-const musteriYolu = (p) => p === "/menu" || p.startsWith("/menu/") || p === "/mutfak-rapor" || p.startsWith("/mutfak-rapor/");
+// Kucuk harfe cevrilir: yonlendirici buyuk/kucuk harf ayirmaz ("/Menu" da
+// musteri menusunu acar); index.html'deki satir da ayni seyi yapar.
+const musteriYolu = (yol) => {
+  const p = yol.toLowerCase();
+  return p === "/menu" || p.startsWith("/menu/") || p === "/mutfak-rapor" || p.startsWith("/mutfak-rapor/");
+};
 
 // Saf karar (test edilir).
 export function manifestYolu(pathname) {

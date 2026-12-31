@@ -581,8 +581,17 @@ olarak değiştirelim."
   ⚠️ iPhone: yalnız ana ekrana eklenmiş (PWA) halde çalışır; Android Chrome direkt.
 - ✅ PWA: manifest.json + sw.js + ikonlar (Coolvetica "N"); uygulama ana ekrana eklenebilir.
   İki manifest var (lib/anaEkran.js): müşteri sayfalarında `manifest.json` (açılış `/menu`),
-  panel sayfalarında `manifest-personel.json` (açılış `/`, ad "NIP Panel"). Kısayol hangi
-  taraftan eklendiyse orayı açar. Eski kısayol silinip yeniden eklenmeli.
+  panel sayfalarında `manifest-personel.json` (açılış `/`, ad "NIP Panel"). Kısayol, eklendiği
+  sayfanın Safari'de İLK AÇILDIĞI taraftakini açar. Eski kısayol silinmeli; panel sayfası
+  Safari'de önce YENİLENMELİ (ya da yeni sekmede açılmalı), sonra kısayol yeniden eklenmeli.
+  Güncellemeden önce açık kalan sekme eski manifest'i taşır; uygulama içinde sayfa
+  değiştirmek yetmez.
+  Karar sayfa OKUNURKEN verilir: `index.html`'deki `ana-ekran` satırı panel sayfalarında
+  personel manifest'ini sabit `<link>`'ten ÖNCE ekler. Safari sayfadaki ilk manifest
+  bağlantısını bir kez yükleyip saklıyor; bağlantıyı React'ten sonradan değiştirmek
+  (ilk deneme) iPad'de işe yaramadı. Kural iki yerde aynı kalmalı: `index.html` satırı +
+  `lib/anaEkran.js` (`tests/anaEkran.test.mjs` ikisini karşılaştırır; tarayıcı kontrolü
+  `tests/e2e/ana-ekran.mjs`). ⚠️ Gerçek iPhone/iPad'de denenmedi — sahibin onayı bekleniyor.
 - ✅ Anormal fiyat artışı (%10+) artık sahibe Telegram'dan gidiyor (telegram fn v5,
   `price_alert` rotası — personel JWT korumalı; admin+viewer bağlı olanlara).
 - ✅ Google "rate us" linki gerçek işletme linkiyle değişti (share.google/AA07eYRVqpAoNFL8P).
