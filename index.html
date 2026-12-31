@@ -13,6 +13,14 @@
          (Not in Paris) vite.config.js'de; baska isletme kurulumu
          isletme/<slug>/vite.config.js icinde kendi degerlerini verir. -->
     <title>%VITE_MARKA_AD%</title>
+    <!-- ANA EKRAN KISAYOLU, sayfa okunurken (kural: src/lib/anaEkran.js manifestYolu).
+         Safari sayfadaki ILK manifest baglantisini sayfa okunurken bir kez yukler
+         ve o sayfa boyunca saklar; href'i sonradan degistirmek ise yaramaz (panelden
+         eklenen kisayol yine menuyu aciyordu). Bu satir panel sayfalarinda personel
+         manifest'ini alttaki sabit baglantidan ONCE ekler, sayfa okununca da sabit
+         olani kaldirir. Musteri sayfalarinda (/menu, /mutfak-rapor) ve doner
+         kurulumunda hicbir sey yapmaz. Alttaki <link>'ten ONCE durmali. -->
+    <script id="ana-ekran">(function(){try{var p=location.pathname.toLowerCase();if("%VITE_PROFIL%"==="doner"||p==="/menu"||p.indexOf("/menu/")===0||p==="/mutfak-rapor"||p.indexOf("/mutfak-rapor/")===0)return;var d=document,l=d.createElement("link");l.setAttribute("rel","manifest");l.setAttribute("href","/manifest-personel.json");d.head.appendChild(l);d.addEventListener("DOMContentLoaded",function(){try{var a=d.querySelectorAll('link[rel="manifest"]'),i=a.length;while(i--)if(a[i]!==l)a[i].parentNode.removeChild(a[i])}catch(e){}})}catch(e){}})();</script>
     <link rel="manifest" href="/manifest.json" />
     <meta name="theme-color" content="#0C0C0C" />
     <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png" />

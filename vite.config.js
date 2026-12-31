@@ -15,8 +15,23 @@ const VARSAYILAN = {
 for (const [k, v] of Object.entries(VARSAYILAN)) process.env[k] ??= v;
 process.env.VITE_APP_URL ??= "https://" + process.env.VITE_APP_HOST;
 
+// index.html'deki ana ekran satiri ("ana-ekran") profili okur. Varsayilan
+// yukaridaki process.env listesine YAZILMAZ: Vite gercek ortam degiskenini
+// .env dosyasinin onune koyar, yani oradaki bir varsayilan .env(.local)
+// icindeki VITE_PROFIL'i sessizce ezerdi. Deger cozulmus ortamdan okunur
+// (env dosyalari + process.env; isletme/<slug> kurulumlari process.env'e yazar),
+// bos ise lib/profil.js ile ayni varsayilan: "nip".
+function profilHtml() {
+  let profil = "nip";
+  return {
+    name: "nip-profil-html",
+    configResolved(c) { profil = String(c.env.VITE_PROFIL || "nip").replace(/[^\w-]/g, "") || "nip"; },
+    transformIndexHtml: { order: "pre", handler: (html) => html.replaceAll("%VITE_PROFIL%", profil) },
+  };
+}
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), profilHtml()],
   build: {
     rollupOptions: {
       output: {
