@@ -187,7 +187,8 @@ function Satir({it,compact=false,kapali,saving,busy,onAdjust}) {
 export default function HizliSiparis({ menu, order, items, where, uyeAdi, customers, storeIds,
   onName, onOpen, onClose, onLeave, onClassic, onNote, onPayment, onFast, onTreat,
   onAdjust, undoCount, leaving, onStay, warning, onReview, overlay, onDismissOverlay,
-  undo, onUndo, busy, saving, fiyatBekle, fiyatHatasi, fiyatYenile, ikram, tutar, armed, adet, setAdet, fiyat }) {
+  undo, onUndo, busy, saving, fiyatBekle, fiyatHatasi, fiyatYenile, ikram, tutar, armed, adet, setAdet, fiyat,
+  tekDokunus=false, odeniyor=null }) {
   const [arama,setArama]=useState(!!menu.prodSearch);
   // Yatay tablet: 4 sutun x 5 sira, adisyon biraz dar (hs-yogun). Parti acik
   // da olsa kapali da olsa ayni duzen; dikey tablet ve telefon eski duzende.
@@ -227,6 +228,9 @@ export default function HizliSiparis({ menu, order, items, where, uyeAdi, custom
   });
   useEffect(()=>{if (warning) setPanel("bill");},[warning]);
   const locked=busy || saving || !!warning || menu.kapali;
+  // Partide Kart/Nakit tek dokunus; urun hala yaziliyorken de basilir (sayfa
+  // kayit bitince tahsil eder), hizli kasiyerin dokunusu bosa gitmesin.
+  const odemeKapali=tekDokunus ? busy || !!warning || menu.kapali : locked;
   const member=uyeAdi || order.customer_name;
   const title=where || member || "Misafir";
   const count=items.reduce((s,it)=>s+kalan(it),0);
@@ -273,13 +277,13 @@ export default function HizliSiparis({ menu, order, items, where, uyeAdi, custom
             </button>
             {tutar>0 && !menu.kapali && <button className="hs-debt" disabled={locked} onClick={()=>onPayment("debt")}><span>Hesaba yaz</span></button>}
           </div>
-          {menu.kapali ? <button onClick={onClose}>Hesap kapandı · Detay</button> : ikram ?
+          {menu.kapali ? <button disabled={busy} onClick={onClose}>{busy?"Sıradaki hesap açılıyor…":"Hesap kapandı · Detay"}</button> : ikram ?
             <button disabled={locked} onClick={onTreat}>İkram olarak kapat</button> :
             <div className="hs-pay">
               <button disabled={locked || !(tutar>0)} onClick={()=>onPayment(ozellik("bolunmusOdeme")?"split":"")}>{ozellik("bolunmusOdeme")?"Hesabı böl":"Diğer"}</button>
-              {["card","cash"].map(m=><button key={m} disabled={locked || !(tutar>0)}
+              {["card","cash"].map(m=><button key={m} disabled={odemeKapali || !(tutar>0)}
                 className={m==="card"?"hs-primary":"hs-cash"} onClick={()=>onFast(m)}>
-                {armed===m?"Onayla":m==="card"?"Kart":"Nakit"}</button>)}
+                {odeniyor===m?"Alınıyor…":armed===m?"Onayla":m==="card"?"Kart":"Nakit"}</button>)}
             </div>}
           {armed && <small className="hs-warn">{armed==="card"?"Kart":"Nakit"} · {tl(tutar)} için yeniden dokun</small>}
         </aside>

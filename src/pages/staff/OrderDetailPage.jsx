@@ -46,7 +46,7 @@ export default function OrderDetailPage() {
   const [kaldirKalem, setKaldirKalem] = useState(null);
   const [tasiKalem, setTasiKalem] = useState(null);
   const [masaAcik, setMasaAcik] = useState(false);
-  const [duzBilgi, setDuzBilgi] = useState(null); // {metin, id}
+  const [duzBilgi, setDuzBilgi] = useState(null); // {metin, id, konum?}
   const [bedenModal, setBedenModal] = useState(null);  // {p, selOpts} — bedenli raf urununde hangi beden
   const [fiyatModal, setFiyatModal] = useState(null);  // {p, selOpts, variantName, tutar} — fiyati kasada belirlenen urun
   const [staffList, setStaffList] = useState([]);
@@ -95,14 +95,24 @@ export default function OrderDetailPage() {
   guncelHesap.current = orderId;
 
   const otoAcildi = useRef(false); // bos hesapta otomatik acilis TEK sefer
+  // Partide tahsilattan sonra ACILMIS bos hesabin kimligi: ekran onunla zaten
+  // cizildi, load() "Yükleniyor…" gostermeden yalniz menuyu tazeler.
+  const hazirHesap = useRef(null);
+  // Suren yazimlar (izle) ve kacinci yazimda oldugumuz. Okuma sirasinda yazim
+  // baslarsa okunan liste eskidir: ekrana konursa adet geri duser, sonraki
+  // dokunus eksik adedi yazar.
+  const yazimlar = useRef(new Set());
+  const yazimNo = useRef(0);
 
   // Sabit veriler (menü, kategoriler, masalar) yalniz ilk aciliste yuklenir;
   // siparis verisi hafif sorguyla tazelenir — her dokunusta tam yukleme YOK.
   const load = async () => {
+    const sessiz = hazirHesap.current === orderId;
+    hazirHesap.current = null;
     const tur = ++okuma.current;
-    setLoading(true);
+    if (!sessiz) setLoading(true);
     setYuklemeHatasi(false);
-    otoAcildi.current = false;
+    otoAcildi.current = sessiz;
     // BASKA BIR HESABA GECILDI: "son eklenen" onceki hesabin kalemini
     // gosteriyordu. Parti izgarasinda tahsilattan sonra siradaki hesap aynı
     // sayfada aciliyor; eski urun adi serit'te asili kalmasin.
@@ -123,18 +133,22 @@ export default function OrderDetailPage() {
       supabase.from("happy_hour_rules").select("*").eq("is_active", true),
       supabase.from("app_settings").select("value").eq("key", "hh_sadece_uye").order("updated_at", { ascending: false }).limit(1),
     ]);
-    if (guncelHesap.current !== orderId || tur !== okuma.current) return;
-    if (!Array.isArray(its) || !Array.isArray(prods) || !Array.isArray(cats)) {
+    // SESSIZ gecis: kasiyer bu arada urun eklemis olabilir. Hesaba ve kalemlere
+    // DOKUNULMAZ, yalniz menu / fiyat / siralama tazelenir (okuma sayaci da bu
+    // yuzden sorulmaz: her hesapta hemen urun eklenirse menu gece boyu eski kalirdi).
+    if (guncelHesap.current !== orderId || (!sessiz && tur !== okuma.current)) return;
+    if (sessiz && (!prods?.length || !cats?.length)) return;
+    if (!sessiz && (!Array.isArray(its) || !Array.isArray(prods) || !Array.isArray(cats))) {
       setYuklemeHatasi(true); setLoading(false); return;
     }
     // Happy hour kurallari: kasada da ayni indirimli fiyat uygulanir
-    if (kayitUyari && o && !["paid","debt","cancelled"].includes(o.status) && Math.abs(tutarHesapla(its)-Number(o.total))>=0.005) {
+    if (!sessiz && kayitUyari && o && !["paid","debt","cancelled"].includes(o.status) && Math.abs(tutarHesapla(its)-Number(o.total))>=0.005) {
       setYuklemeHatasi(true); setLoading(false); return;
     }
     setHhPrices(happyHourPrices(prods || [], hhRules || [], new Date()));
     setHhSadeceUye(hhSadeceUyeMi(hhAyar?.[0]?.value));
-    setOrder(o);
-    setItems(its || []);
+    if (sessiz) setOrder(prev => prev?.id === o?.id ? { ...prev, stores: o.stores } : prev);
+    else { setOrder(o); setItems(its || []); }
     setCategories(cats || []);
     if (PROFIL==="nip") {
       setSikUrunler(frequentIds.slice(0,8).map(id=>prods.find(p=>p.id===id)).filter(Boolean));
@@ -152,7 +166,7 @@ export default function OrderDetailPage() {
       const withProds = cats.find(c => (prods || []).some(p => p.category_id === c.id));
       setSelectedCat((withProds || cats[0]).id);
     }
-    if (o) { setCustomerNameEdit(o.customer_name || ""); setOrderNote(o.note || ""); }
+    if (o && !sessiz) { setCustomerNameEdit(o.customer_name || ""); setOrderNote(o.note || ""); }
     // Uye fiyatlari: order.customer_id'yi izleyen effect okur (asagida).
     setLoading(false);
   };
@@ -198,12 +212,12 @@ export default function OrderDetailPage() {
 
   const loadOrderOnly = async (force=false) => {
     if (!force && kayitKilit.current) return;
-    const tur = okuma.current;
+    const tur = okuma.current, yazim = yazimNo.current;
     const [{data: o}, {data: its}] = await Promise.all([
       supabase.from("orders").select("*, stores:origin_store_id(slug, name)").eq("id", orderId).maybeSingle(),
       supabase.from("order_items").select("*").eq("order_id", orderId).order("created_at"),
     ]);
-    if (tur!==okuma.current || guncelHesap.current!==orderId || (!force && kayitKilit.current)) return false;
+    if (tur!==okuma.current || guncelHesap.current!==orderId || (!force && (kayitKilit.current || yazim!==yazimNo.current))) return false;
     if (o && Array.isArray(its)) {
       setOrder(o); setItems(its);
       const uyumlu=["paid","debt","cancelled"].includes(o.status) || Math.abs(tutarHesapla(its)-Number(o.total))<0.005;
@@ -215,10 +229,13 @@ export default function OrderDetailPage() {
 
   useEffect(() => {
     setKayitUyari(""); setDonuluyor(false); setKayitSuruyor(false); setStokBakiliyor(false);
+    setOdemeBekleyen(null); setTakeawayMode(false);
     geriBekliyor.current=false; kayitKilit.current=false;
+    guncelHesap.current = orderId;
     load();
     return () => {
       ++okuma.current;
+      guncelHesap.current = null; // sayfadan cikildi (hesap degistiyse yukarida yeniden dolar)
       const onceki = yazici.current;
       yazici.current = null;
       onceki?.flush();
@@ -269,16 +286,21 @@ export default function OrderDetailPage() {
   }, [ekleAcik]);
 
   useEffect(() => {
-    let t = null;
+    let t = null, bitti = false;
     const refresh = () => {
       clearTimeout(t);
-      t = setTimeout(() => { if (kayitKilit.current) refresh(); else loadOrderOnly(); }, 300);
+      t = setTimeout(async () => {
+        if (kayitKilit.current || yazimlar.current.size) { refresh(); return; }
+        const yazim = yazimNo.current;
+        await loadOrderOnly();
+        if (!bitti && yazim !== yazimNo.current) refresh();
+      }, 300);
     }; // art arda olaylari tek tazelemeye indir
     const ch = supabase.channel("order-detail-" + orderId)
       .on("postgres_changes", {event:"*", schema:"public", table:"order_items", filter:"order_id=eq."+orderId}, refresh)
       .on("postgres_changes", {event:"*", schema:"public", table:"orders", filter:"id=eq."+orderId}, refresh)
       .subscribe();
-    return () => { clearTimeout(t); supabase.removeChannel(ch); };
+    return () => { bitti = true; clearTimeout(t); supabase.removeChannel(ch); };
   }, [orderId]);
 
   // Üye fiyatlarını üyelik değiştiğinde ve uygulama yeniden görünür olduğunda güncelle.
@@ -337,8 +359,8 @@ export default function OrderDetailPage() {
     };
     const next = items.map(i => i.id === it.id ? { ...i, ...patch } : i);
     setItems(next); syncTotal(next);
-    const { error } = await supabase.from("order_items").update(patch).eq("id", it.id);
-    if (error) { uyar("İndirim kaydedilemedi: " + error.message); loadOrderOnly(); }
+    const { error } = await izle(supabase.from("order_items").update(patch).eq("id", it.id));
+    if (error) { uyar("İndirim kaydedilemedi: " + error.message); loadOrderOnly(); toplamiDuzelt(orderId); }
   };
   const toggleTreat = (it) => {
     if (it.is_treat) { applyTreat(it, null); return; } // geri alma tek dokunus
@@ -361,8 +383,8 @@ export default function OrderDetailPage() {
       : { is_treat: false, final_price: ikramsizFiyat(it), treated_by: null };
     const next = items.map(i => i.id === it.id ? { ...i, ...patch } : i);
     setItems(next); syncTotal(next);
-    const { error } = await supabase.from("order_items").update(patch).eq("id", it.id);
-    if (error) { uyar("İkram işaretlenemedi: " + error.message); load(); }
+    const { error } = await izle(supabase.from("order_items").update(patch).eq("id", it.id));
+    if (error) { uyar("İkram işaretlenemedi: " + error.message); load(); toplamiDuzelt(orderId); }
   };
   // Secim listesi: islemi yapan + sahipler (admin). Ayni kisi iki kez cikmasin.
   const treatVerenler = () => {
@@ -377,11 +399,59 @@ export default function OrderDetailPage() {
     return s ? s.name.split(" ")[0] : "";
   };
 
+  // SUREN YAZIMLAR (izgara ve hesap detayi; siparis ekraninin kendi yazicisi
+  // var). Tahsilat bunlar bitmeden yapilmaz — bkz. hesapHazir.
+  const izle = (istek) => {
+    const soz = Promise.resolve(istek).catch(error => ({ data: null, error }));
+    ++yazimNo.current; yazimlar.current.add(soz);
+    soz.then(() => yazimlar.current.delete(soz));
+    return soz;
+  };
+  // HESAP TOPLAMI tek sirada yazilir, bekleyenlerden yalniz sonuncusu gider.
+  // Her dokunus ayri istek atinca gec varan ESKI tutar yenisinin ustune
+  // yaziyordu; kasa o eksik tutari tahsil edebilirdi.
+  const toplamBekleyen = useRef(new Map()); // hesap -> tutar
+  const toplamYaziyor = useRef(false);
+  const toplamYaz = async () => {
+    toplamYaziyor.current = true;
+    while (toplamBekleyen.current.size) {
+      const [id, tutar] = toplamBekleyen.current.entries().next().value;
+      toplamBekleyen.current.delete(id);
+      for (let n = 0; n < 2; n++) {
+        // Asili kalan istek yeni toplami 20 sn bekletmesin; kapanmis hesabin
+        // toplami da gec gelen yazimla degismesin.
+        const kes = new AbortController();
+        const sure = setTimeout(() => kes.abort(), 4000);
+        const { error } = await supabase.from("orders").update({ subtotal: tutar, total: tutar }).eq("id", id)
+          .in("status", ["open","sent","preparing","ready"]).abortSignal(kes.signal);
+        clearTimeout(sure);
+        if (!error || toplamBekleyen.current.has(id)) break;
+      }
+    }
+    toplamYaziyor.current = false;
+  };
   const syncTotal = (list) => {
     const sum = list.reduce((s,i) => s + (Number(i.final_price)||0) * (Number(i.quantity)||0), 0);
     setOrder(prev => prev ? { ...prev, subtotal: sum, total: sum } : prev);
-    supabase.from("orders").update({ subtotal: sum, total: sum }).eq("id", orderId).then(() => {});
+    toplamBekleyen.current.set(orderId, sum);
+    if (!toplamYaziyor.current) izle(toplamYaz());
     return sum;
+  };
+  // Kalem yazimi TUTMADI ama toplami yazilmis olabilir: toplami sunucudaki
+  // kalemlerden yeniden yaz. Hesaptan cikilmis olsa da calisir; yoksa odeme
+  // sayfasi hic kaydedilmemis urunun parasini isterdi.
+  const toplamiDuzelt = async (id) => {
+    for (let n = 0; n < 5; n++) {
+      while (yazimlar.current.size) await Promise.all([...yazimlar.current]);
+      const yazim = yazimNo.current;
+      const { data } = await supabase.from("order_items").select("quantity, final_price").eq("order_id", id);
+      if (yazim !== yazimNo.current) continue; // arada yazildi: okunan eski
+      if (!Array.isArray(data)) { await new Promise(r => setTimeout(r, 1500)); continue; }
+      toplamBekleyen.current.set(id, data.reduce((t, i) => t + (Number(i.final_price)||0) * (Number(i.quantity)||0), 0));
+      if (!toplamYaziyor.current) await izle(toplamYaz());
+      if (guncelHesap.current === id) loadOrderOnly();
+      return;
+    }
   };
 
   // Take away: sicak icecek -> karton bardak, soguk -> pet. Sert alkolde yok.
@@ -409,12 +479,16 @@ export default function OrderDetailPage() {
     if (!magaza) return;
     let iptal = false;
     supabase.rpc("nip_parti_durum", { p_store_id: magaza }).then(({ data, error }) => {
-      if (iptal) return;
+      // Okunamazsa son bilinen durum kalir: bir anlik kopma partinin ortasinda
+      // ekrani normal duzene dondurmesin (ilk aciliste zaten kapali).
+      if (iptal || error) return;
       const d = partiDurumOku(data, error);
       setPartiAktif(d.aktif); setPartiAdet(d.urunSayisi);
     });
     return () => { iptal = true; };
-  }, [staffUser?.id]);
+    // Her hesapta yeniden sorulur: partide ekran gece boyu ayni sayfada kalir,
+    // parti bitince (ya da baslayinca) siradaki hesapta duzen degissin.
+  }, [staffUser?.id, orderId]);
 
   // PARTI IZGARASI — yatay tablette liste yerine serit duzeni (PartiKasa).
   // Uc kosul birden: genis ekran + parti modu acik + bu cihaz icin acik.
@@ -710,9 +784,10 @@ export default function OrderDetailPage() {
       const yeni = Number(mevcut.quantity || 0) + 1;
       const iyimser = items.map(i => i.id === mevcut.id ? { ...i, quantity: yeni } : i);
       setItems(iyimser); syncTotal(iyimser);
-      const { error: hata } = await supabase.from("order_items")
-        .update({ quantity: yeni }).eq("id", mevcut.id);
+      const { error: hata } = await izle(supabase.from("order_items")
+        .update({ quantity: yeni }).eq("id", mevcut.id));
       if (hata) {
+        if (guncelHesap.current !== orderId) { uyar("Ürün eklenemedi: " + hata.message); toplamiDuzelt(orderId); return; }
         const geri = items.map(i => i.id === mevcut.id ? { ...i, quantity: mevcut.quantity } : i);
         setItems(geri); syncTotal(geri);
         uyar("Ürün eklenemedi: " + hata.message);
@@ -727,7 +802,9 @@ export default function OrderDetailPage() {
     const optimistic = [...items, { ...row, id: tempId, created_at: new Date().toISOString() }];
     setItems(optimistic);
     syncTotal(optimistic);
-    const { data: saved, error } = await supabase.from("order_items").insert(row).select().single();
+    const { data: saved, error } = await izle(supabase.from("order_items").insert(row).select().single());
+    // Bu arada siradaki hesaba gecildiyse onun listesine dokunma.
+    if (guncelHesap.current !== orderId) { if (error) { uyar("Ürün eklenemedi: " + error.message); toplamiDuzelt(orderId); } return; }
     if (error) {
       setItems(prev => { const back = prev.filter(i => i.id !== tempId); syncTotal(back); return back; });
       uyar("Ürün eklenemedi: " + error.message);
@@ -765,19 +842,19 @@ export default function OrderDetailPage() {
       const iyimser = items.map(i => i.id === it.id ? { ...i, quantity: azalt } : i);
       setItems(iyimser); syncTotal(iyimser);
       setSonEklenen({ id: it.id, ad: it.product_name, adet: azalt });
-      const { error: hata } = await supabase.from("order_items").update({ quantity: azalt }).eq("id", it.id);
-      if (hata) { uyar("Geri alınamadı: " + hata.message); loadOrderOnly(); }
+      const { error: hata } = await izle(supabase.from("order_items").update({ quantity: azalt }).eq("id", it.id));
+      if (hata) { uyar("Geri alınamadı: " + hata.message); loadOrderOnly(); toplamiDuzelt(orderId); }
       return;
     }
     const next = items.filter(i => i.id !== sonEklenen.id);
     setItems(next); syncTotal(next); setSonEklenen(null);
-    const { error } = await supabase.from("order_items").delete().eq("id", sonEklenen.id);
-    if (error) { uyar("Geri alınamadı: " + error.message); loadOrderOnly(); }
+    const { error } = await izle(supabase.from("order_items").delete().eq("id", sonEklenen.id));
+    if (error) { uyar("Geri alınamadı: " + error.message); loadOrderOnly(); toplamiDuzelt(orderId); }
   };
 
   const changeQty = async (itemId, delta) => {
     const it = items.find(i => i.id === itemId);
-    if (!it) return;
+    if (!it || tahsilKilit.current) return; // odeme alinirken adet degismez
     const newQty = it.quantity + delta;
     // Mutfaga gitmis (ya da raf) ve odenmis kalem dogrudan azaltilmaz: neden
     // sorulur, sunucu kaydeder ve mutfak ekranini gunceller.
@@ -791,14 +868,14 @@ export default function OrderDetailPage() {
       // Adet 1'de "−" kalemi SILER: sessiz olmasin, "son eklenen" seridi de
       // silinmis kalemi gostermeye devam etmesin.
       if (sonEklenen?.id === itemId) setSonEklenen(null);
-      const { error } = await supabase.from("order_items").delete().eq("id", itemId);
-      if (error) { uyar("Silinemedi: " + error.message); loadOrderOnly(); }
+      const { error } = await izle(supabase.from("order_items").delete().eq("id", itemId));
+      if (error) { uyar("Silinemedi: " + error.message); loadOrderOnly(); toplamiDuzelt(orderId); }
       else setDuzBilgi({ metin: it.product_name + " silindi", id: Date.now() });
     } else {
       const next = items.map(i => i.id === itemId ? { ...i, quantity: newQty } : i);
       setItems(next); syncTotal(next);
-      const { error } = await supabase.from("order_items").update({ quantity: newQty }).eq("id", itemId);
-      if (error) { uyar("Güncellenemedi: " + error.message); loadOrderOnly(); }
+      const { error } = await izle(supabase.from("order_items").update({ quantity: newQty }).eq("id", itemId));
+      if (error) { uyar("Güncellenemedi: " + error.message); loadOrderOnly(); toplamiDuzelt(orderId); }
     }
   };
 
@@ -827,8 +904,12 @@ export default function OrderDetailPage() {
   const cancelOrder = () => setIptalAcik(true);
 
   // Kasada devamlilik: bu siparisin odeme penceresi direkt acilir
-  const goToPayment = (method) => {
-    if (kayitUyari || kayitKilit.current || tahsilBusy || ["paid","debt","cancelled"].includes(order?.status)) return;
+  const goToPayment = async (method) => {
+    if (kayitUyari || kayitKilit.current || tahsilBusy || tahsilKilit.current || ["paid","debt","cancelled"].includes(order?.status)) return;
+    // Odeme sayfasi tutari sunucudan okur: yarim kalmis yazimla gidilmez.
+    tahsilKilit.current = true; setTahsilBusy(true);
+    try { if (!(await hesapDogrula(hizliTutar)) || guncelHesap.current !== orderId) return; }
+    finally { tahsilKilit.current = false; setTahsilBusy(false); }
     const extra=method==="debt" || method==="split" ? "&method="+method : "";
     if (hizliEkleme) navigate("/payment?order="+orderId+extra+"&from=quick",{replace:true});
     else navigate("/payment?order=" + orderId + extra);
@@ -839,9 +920,18 @@ export default function OrderDetailPage() {
   // cagrisi, p_kalemler = null (= kalanin tamami, hesap kapanir). Defter,
   // puan, vardiya ozeti, borc — hepsi ayni transaction'da, tek kaynak.
   // Bolme / indirim / borc / puan gerekiyorsa "Diğer ödeme" ekranina gider.
-  // ONAY burada DEGIL: dugmenin kendisi iki asamali (PartiKasa). Native
-  // confirm() ekranin ortasinda acilip parmagi kosedeki dugmeden koparirdi.
+  //
+  // PARTI KASASI (izgara ya da parti acikken siparis ekrani) — sahip,
+  // 31.12.2026: "Kart ya da nakite bir kere vurup onay istemeden direkt ödeme
+  // almak ve aynı pencerede kalmak istiyorum." TEK dokunus tahsil eder,
+  // ardindan siradaki musterinin bos hesabi ayni ekranda acilir. Gunduz
+  // (parti kapali) ve hesap detayinda onay ve listeye donus aynen durur.
+  const partiKasasi = partiKasaAcik || (partiAktif && hizliEkleme);
   const [tahsilBusy, setTahsilBusy] = useState(false);
+  const tahsilKilit = useRef(false);   // ayni anda iki tahsilat baslamasin
+  const [tahsilYontem, setTahsilYontem] = useState(null);
+  // Urun hala kaydedilirken Kart/Nakit'e basildi: kayit bitince tahsil edilir.
+  const [odemeBekleyen, setOdemeBekleyen] = useState(null); // {yontem, tutar, hesap}
   // Tahsil edilecek tutar: hesap daha once bolunmusse (biri kendi kalemini
   // odediyse) KALAN, degilse hesabin toplami. Sunucudaki kural (nip_odeme_al)
   // ile ayni; aksi halde "tutar farkli, neden yaz" hatasi alinirdi.
@@ -857,8 +947,12 @@ export default function OrderDetailPage() {
   const ikramKapanir = items.length > 0 && !(hizliTutar > 0) && !(kalemKalan > 0.005);
   const ikramBitti = async (sonuc) => {
     setIkramKapatAcik(false);
-    if (partiKasaAcik) {
-      if (!(await yeniHesap())) navigate("/tables");
+    if (partiKasasi) {
+      // Siradaki hesap acilana dek ekran kilitli: o arada dokunulan urun
+      // kapanmis hesaba yazilip kaybolurdu.
+      tahsilKilit.current = true; setTahsilBusy(true);
+      try { if (!(await yeniHesap("İkram olarak kapatıldı"))) navigate("/tables"); }
+      finally { tahsilKilit.current = false; setTahsilBusy(false); }
       return;
     }
     const ad = order?.table_id ? (tables[order.table_id] || "Masa") : (order?.customer_name || "Hesap");
@@ -867,11 +961,67 @@ export default function OrderDetailPage() {
       + (sonuc?.verenler ? ` · ${sonuc.verenler}` : "") } });
   };
   const hizliTahsil = async (yontem) => {
-    if (tahsilBusy || kayitKilit.current || kayitUyari) return;
-    const tutar = hizliTutar;
+    if (tahsilKilit.current || tahsilBusy || kayitKilit.current || kayitUyari) return;
+    // Toplam alani bos ama kalemler tutarliysa kalemler esastir (hesapHazir
+    // sunucudaki toplami da duzeltir).
+    const tutar = hizliTutar > 0 || !partiKasaAcik ? hizliTutar : kalemKalan;
     // Tahsil edilecek tutar yok: urunler ikramsa hesap ikram olarak kapanir.
     if (!(tutar > 0)) { if (items.length > 0) setIkramKapatAcik(true); return; }
-    setTahsilBusy(true);
+    tahsilKilit.current = true;
+    setTahsilYontem(yontem); setTahsilBusy(true);
+    try { await tahsilEt(yontem, tutar); }
+    finally { tahsilKilit.current = false; setTahsilBusy(false); setTahsilYontem(null); }
+  };
+  // ODEMEDEN ONCE (her odeme yolunda). Izgarada ve hesap detayinda urunler tek
+  // tek, arkada yazilir. Son urun daha sunucuya varmadan hesap kapanabilirdi:
+  // urun kapanmis hesaba yazilir ya da hic tahsil edilmezdi. Once suren yazimlar beklenir,
+  // sonra sunucudaki KALEMLER ekrandaki tutarla karsilastirilir. Hesabin toplam
+  // alani kalemlerden ayri dustuyse (yazimi kaybolmus) kalemlere gore duzeltilir;
+  // eksik toplam asla tahsil edilmez.
+  //   "tamam" | "suruyor" (yazim hala bitmedi) | "okunamadi" | "farkli"
+  const hesapHazir = async (tutar) => {
+    const bekle = (ms) => new Promise(r => setTimeout(r, ms));
+    const sonAn = Date.now() + 8000;
+    do {
+      if (yazimlar.current.size) {
+        const bitti = await Promise.race([
+          Promise.all([...yazimlar.current]).then(() => true),
+          bekle(Math.max(0, sonAn - Date.now())).then(() => false),
+        ]);
+        if (!bitti) return "suruyor";
+      }
+      await bekle(0); // hata dalindaki geri alma da yazim baslatabilir
+    } while (yazimlar.current.size);
+    const [{ data: o }, { data: its }] = await Promise.all([
+      supabase.from("orders").select("total, status").eq("id", orderId).maybeSingle(),
+      supabase.from("order_items").select("quantity, odenen_adet, final_price").eq("order_id", orderId),
+    ]);
+    if (!o || !Array.isArray(its)) return "okunamadi";
+    if (["paid","debt","cancelled"].includes(o.status)) return "farkli";
+    const topla = (adetOf) => its.reduce((t, i) => t + Number(i.final_price || 0) * Math.max(0, adetOf(i)), 0);
+    const tam = topla(i => Number(i.quantity || 0));
+    const kalan = topla(i => Number(i.quantity || 0) - Number(i.odenen_adet || 0));
+    if (Math.abs(Number(o.total || 0) - tam) >= 0.005) {
+      const { error } = await supabase.from("orders").update({ subtotal: tam, total: tam }).eq("id", orderId)
+        .in("status", ["open","sent","preparing","ready"]);
+      if (error) return "okunamadi";
+    }
+    const adet = (l) => l.reduce((t, i) => t + Number(i.quantity || 0), 0);
+    return adet(its) === adet(items) && Math.abs(kalan - tutar) < 0.005 ? "tamam" : "farkli";
+  };
+  const hesapDogrula = async (tutar) => {
+    const durum = await hesapHazir(tutar);
+    if (durum === "tamam") return true;
+    // Yazim surerken hesap YENIDEN OKUNMAZ: sunucudaki eski liste ekrandaki
+    // urunu silerdi, sonraki dokunus eksik tutari alirdi.
+    if (durum === "farkli") await loadOrderOnly();
+    uyar(durum === "suruyor" ? "Bağlantı yavaş: ürünler kaydedilmedi, ödeme alınmadı. Birazdan tekrar dokun."
+      : durum === "farkli" ? "Hesap yenilendi, ödeme alınmadı. Tutara bak, tekrar dokun."
+      : "Bağlantı yok, ödeme alınmadı. Tekrar dokun.");
+    return false;
+  };
+  const tahsilEt = async (yontem, tutar) => {
+    if (!(await hesapDogrula(tutar))) return;
     const { data, error } = await supabase.rpc("nip_odeme_al", {
       p_order_id: orderId,
       p_method: yontem,
@@ -882,8 +1032,9 @@ export default function OrderDetailPage() {
       p_fark_turu: null,
       p_kalemler: null,
     });
-    setTahsilBusy(false);
-    if (error) { uyar("Tahsilat yapılamadı: " + error.message); return; }
+    // Hatada hesabi yeniden oku: cevap yolda kaybolduysa odeme alinmis olabilir,
+    // ekran kapanmis hesabi gostersin, kasiyer ikinci kez cekmesin.
+    if (error) { uyar("Tahsilat yapılamadı: " + error.message); loadOrderOnly(); return; }
     const sonuc = Array.isArray(data) ? data[0] : data;
     // Baska bir cihazdan kismi tahsilat yapilmissa hesap kapanmayabilir.
     // Kasiyer bunu MUTLAKA bilmeli, sessizce ilerlemeyelim.
@@ -892,18 +1043,19 @@ export default function OrderDetailPage() {
             + Math.round(Number(sonuc.kalan || 0)) + ".");
       return;
     }
-    // PARTI IZGARASI: tahsilattan sonra siradaki musteri icin bos hesap acip
-    // IZGARADA KALIR. Masalara donup "+ Misafir"e basmak, pesi sira gelen
+    const ad = order?.table_id ? (tables[order.table_id] || "Masa") : (order?.customer_name || "Hesap");
+    const alindi = `${ad}: ₺${Math.round(tutar).toLocaleString("tr-TR")} ${yontem === "card" ? "kart" : "nakit"} alındı`;
+    // PARTI KASASI: tahsilattan sonra siradaki musteri icin bos hesap acip
+    // AYNI EKRANDA KALIR. Masalara donup "+ Misafir"e basmak, pesi sira gelen
     // tezgah satisinda her seferinde iki ekran degisimi demekti. Acilamazsa
     // masalara doner — tahsilat zaten tamamlandi, kasiyer ortada kalmasin.
-    if (partiKasaAcik) {
-      if (!(await yeniHesap())) navigate("/tables");
+    if (partiKasasi) {
+      if (!(await yeniHesap(alindi))) navigate("/tables", { state: { bildirim: alindi } });
       return;
     }
     // GUNDUZ: bos hesap ACILMAZ (gunduz bos hesaplar listeyi dolduruyordu).
     // Personel geldigi listeye doner; kisa bir yazi tahsilati onaylar.
-    const ad = order?.table_id ? (tables[order.table_id] || "Masa") : (order?.customer_name || "Hesap");
-    navigate(sonListe(), { state: { bildirim: `${ad}: ₺${Math.round(tutar).toLocaleString("tr-TR")} ${yontem === "card" ? "kart" : "nakit"} alındı` } });
+    navigate(sonListe(), { state: { bildirim: alindi } });
   };
 
   // HIZLI ODEME DUGMELERI (gunduz alt cubugu). Iki asamali: ilk dokunus
@@ -918,6 +1070,13 @@ export default function OrderDetailPage() {
     return () => clearTimeout(z);
   }, [hizliKurulu]);
   const hizliBas = (yontem) => {
+    if (partiKasasi) {
+      if (kayitUyari || tahsilBusy || stokBakiliyor || odemeBekleyen || !(hizliTutar > 0 || (partiKasaAcik && kalemKalan > 0.005)) || ["paid","debt","cancelled"].includes(order?.status)) return;
+      // Urunler hala yaziliyorsa dokunus kaybolmasin: kaydi hizlandir, bitince al.
+      if (kayitKilit.current) { setOdemeBekleyen({ yontem, tutar: hizliTutar, hesap: orderId }); yazici.current?.flush(); return; }
+      hizliTahsil(yontem);
+      return;
+    }
     if (kayitUyari || tahsilBusy || kayitKilit.current || !(hizliTutar > 0) || ["paid","debt","cancelled"].includes(order?.status)) return;
     if (hizliKurulu === yontem) {
       if (Date.now() - hizliKurulumAni.current < 450) return;
@@ -926,15 +1085,36 @@ export default function OrderDetailPage() {
     hizliKurulumAni.current = Date.now();
     setHizliKurulu(yontem);
   };
+  useEffect(() => {
+    if (!odemeBekleyen) return;
+    if (odemeBekleyen.hesap !== orderId || kayitUyari || yuklemeHatasi) { setOdemeBekleyen(null); return; }
+    if (kayitSuruyor) return;
+    setOdemeBekleyen(null);
+    // Dokunulan tutar neyse o alinir; kayit sirasinda degistiyse sorulur.
+    if (Math.abs(hizliTutar - odemeBekleyen.tutar) >= 0.005) { uyar("Tutar değişti, ödeme alınmadı. Tekrar dokun."); return; }
+    hizliTahsil(odemeBekleyen.yontem);
+  }, [odemeBekleyen, kayitSuruyor, kayitUyari, yuklemeHatasi]);
 
   // YENI HESAP — parti izgarasindan cikmadan siradaki musteriyi ac.
   // Numaralama TablesPage ile AYNI kural: isletme gunu icindeki en buyuk
   // "Misafir N"in bir fazlasi. Numara etiketten ibaret ama tezgahta ise
   // yariyor ("3 numara hazır" diye seslenebiliyorlar).
-  const yeniHesap = async () => {
+  // Bos hesap hemen cizilir ("Yükleniyor…" yok), menu arkada tazelenir.
+  const yeniHesap = async (bilgi = null) => {
+    // Bu arada sayfadan cikildiysa hesap acma, kasiyeri de geri cekme.
+    if (guncelHesap.current !== orderId) return true;
     const { data: yeni, error } = await misafirHesapAc({ staffUser });
+    if (guncelHesap.current !== orderId) return true;
     if (error || !yeni) { uyar("Hesap açılamadı: " + (error?.message || "")); return false; }
-    navigate("/orders/" + yeni.id);
+    hazirHesap.current = yeni.id;
+    setOrder(yeni); setItems([]); setSonEklenen(null);
+    setCustomerNameEdit(yeni.customer_name || ""); setOrderNote("");
+    // Siradaki musteri temiz urun ekraninda baslar: acik arama kapanir,
+    // izgaradan listeye gecilirse detay degil urun ekrani acilir.
+    setProdSearch(""); setHizliKat("sik"); setHizliAdet(1); setEkleAcik(true);
+    if (!partiKasaAcik) setTumMenu(false);
+    if (bilgi) setDuzBilgi({ metin: bilgi, id: Date.now(), konum: "ust" });
+    navigate("/orders/" + yeni.id, { replace: hizliEkleme });
     return true;
   };
 
@@ -1035,7 +1215,7 @@ export default function OrderDetailPage() {
         <PartiKasa
           order={order} items={items} products={products} categories={categories} hhPrices={indirimAcik() ? hhPrices : {}} hhNot={hhSadeceUye && !order?.customer_id && Object.keys(hhPrices).length ? "Happy hour saati: indirim yalnız üyeye. Önce üyeyi bağla." : ""}
           onEkle={urunEkle} onAdet={changeQty} onOdeme={goToPayment} kapali={kapali}
-          onTahsil={hizliTahsil} tahsilBusy={tahsilBusy} onYeniHesap={yeniHesap}
+          onTahsil={hizliBas} tahsilBusy={tahsilBusy} tahsilYontem={tahsilYontem} onYeniHesap={() => yeniHesap()}
           ikramKapanir={ikramKapanir} onIkramKapat={() => setIkramKapatAcik(true)}
           sonEklenen={sonEklenen} sonKalem={sonKalem} onSonAdet={sonAdet} onGeriAl={sonEklenenGeriAl}
           partiAdet={partiAdet} tumMenu={tumMenu} onTumMenu={setTumMenu} sikSira={partiSira}
@@ -1296,7 +1476,8 @@ export default function OrderDetailPage() {
           onAdjust={hizliDuzelt} undoCount={sonEklenen?.sonAdet || 0}
           onClassic={()=>{setHizliAdet(1);setKlasik(true);}} onNote={()=>setDetayAcik(true)}
           onPayment={goToPayment} onFast={hizliBas} onTreat={()=>setIkramKapatAcik(true)}
-          undo={sonKalem} onUndo={sonEklenenGeriAl} busy={tahsilBusy || stokBakiliyor}
+          undo={sonKalem} onUndo={sonEklenenGeriAl} busy={tahsilBusy || stokBakiliyor || !!odemeBekleyen}
+          tekDokunus={partiKasasi} odeniyor={tahsilYontem || odemeBekleyen?.yontem || null}
           saving={kayitSuruyor} fiyatBekle={fiyatBekle} fiyatHatasi={fiyatHatasi}
           fiyatYenile={()=>{setFiyatHatasi(false);setFiyatDeneme(n=>n+1);}} ikram={ikramKapanir} tutar={hizliTutar}
           armed={hizliKurulu} adet={hizliAdet} setAdet={setHizliAdet} fiyat={fiyatEtiketi}
@@ -1358,7 +1539,7 @@ export default function OrderDetailPage() {
           dugmesindeki tutari ortmesin. Parti izgarasinda varsayilan yer. */}
       {/* Yonlendirmeyle gelen yazi ("Masa 3: açık hesap vardı…"). */}
       {!duzBilgi && <Bildirim tur="uyari" alt={partiKasaAcik ? 96 : cubukAlt + 62}/>}
-      {duzBilgi && <Bildirim key={duzBilgi.id} metin={duzBilgi.metin} tur={duzBilgi.tur} sure={duzBilgi.sure} alt={partiKasaAcik ? 96 : cubukAlt + 62}/>}
+      {duzBilgi && <Bildirim key={duzBilgi.id} metin={duzBilgi.metin} tur={duzBilgi.tur} sure={duzBilgi.sure} konum={duzBilgi.konum} alt={partiKasaAcik ? 96 : cubukAlt + 62}/>}
       {ikramKapatAcik && !kapali && (
         <IkramKapatPenceresi order={order} staffUser={staffUser}
           ad={order.table_id ? (tables[order.table_id] || "Masa") : (order.customer_name || "Hesap")}
