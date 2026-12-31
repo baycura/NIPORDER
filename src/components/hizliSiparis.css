@@ -31,7 +31,7 @@
 .hs-group+.hs-group{margin-top:10px}
 .hs-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:1px 1px 6px}
 .hs-grid .hs-product{display:flex;flex-direction:column;justify-content:space-between;align-items:stretch;text-align:left;gap:6px;min-height:78px;line-height:1.2;padding:11px 12px;background:#202222;border:1px solid var(--line);font-size:16px;overflow-wrap:anywhere}
-/* YATAY TABLET, PARTI GORUNUMU (.hs-yogun, HizliSiparis.jsx): soldan saga 4 sutun,
+/* YATAY TABLET (.hs-yogun, HizliSiparis.jsx; parti acik ya da kapali): soldan saga 4 sutun,
    yukaridan asagi 5 sira; adisyon biraz dar. Kart boyu ekrandan olculur (--hs-kart).
    Iki satir isim + fiyat satiri (adet rozetiyle 20px) sigsin diye uc kademe:
    88px ve ustu oldugu gibi; 78-87px (.hs-orta) yazi 15px; 78px alti (.hs-dar) isim tek satir. */

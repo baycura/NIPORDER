@@ -78,19 +78,23 @@ function HizliMenu({ menu, katalog, adet, items, fiyat, busy, arama, setArama, y
   useEffect(()=>{ if (list.current) list.current.scrollTop=0; },[sekme,q,menu.tumMenu]);
   // PARTI ACIKKEN "Sık" yirmi urun: sahibin sabitledigi urunler basta, kalan
   // yerler en cok satan parti urunleriyle dolar (alkol once / kahve sonda,
-  // kendi icinde sikliga gore). PARTI KAPALIYKEN (ya da "Tüm menü"de) sekiz urun: garsonun kendi en
-  // cok ekledikleri, yer kalirsa mekanin cok satanlari, o da yetmezse menunun
-  // basi — raf urunleri (sabun, kolye) dolgu OLMAZ. Kurallar: lib/partiSik.js.
+  // kendi icinde sikliga gore). PARTI KAPALIYKEN (ya da "Tüm menü"de) yatay
+  // tablette yirmi, telefonda sekiz urun: once mekanin BU SAAT DILIMINDE
+  // (gunduz / aksam) cok satanlari, sonra garsonun kendi en cok ekledikleri,
+  // mekanin genel cok satanlari, o da yetmezse menunun basi — raf urunleri
+  // (sabun, kolye) dolgu OLMAZ. Kurallar: lib/partiSik.js.
   const partiListe = menu.partiAktif && !menu.tumMenu;
   const kendiSira = menu.sikSira?.length ? menu.sikSira : (sikUrunler||[]).map(p=>p.id);
   const sik = partiListe ? partiSikIlk(partiSuzulu,menu.categories,menu.partiSira || menu.sikSira,PARTI_SIK_LISTE)
-    : normalSik(partiSuzulu,menu.categories,kendiSira,menu.genelSira,8);
-  // YATAY TABLET, PARTI GORUNUMU (yogun) — sahip, 31.12.2026: "soldan sağa 4
-  // sütun, yukarıdan aşağı 5 sıra". Sutun sayisi CSS'te (.hs-yogun); kart boyu
+    : normalSik(partiSuzulu,menu.categories,kendiSira,menu.genelSira,yogun?PARTI_SIK_LISTE:8,menu.dilimSira);
+  // YATAY TABLET (yogun) — sahip, 31.12.2026: "soldan sağa 4 sütun, yukarıdan
+  // aşağı 5 sıra"; ayni gun: "normali de yap" (parti kapaliyken de ayni duzen).
+  // Sutun sayisi CSS'te (.hs-yogun); kart boyu
   // ise EKRANDAN olculur: liste alanina tam bes sira sigacak boy. Boylece "Sık"
   // (20 urun) kaydirmadan ekranda durur, diger sekmelerde de kutular ayni
-  // boydadir. Arama ve "Tüm menü"de boy alt sinirdir (stok/kategori satiri olan
-  // kart buyuyebilir); parti sekmelerinde sabittir, uzun isim iki satirda kesilir.
+  // boydadir. Boy SABIT oldugu yerler: parti sekmeleri ve her durumda "Sık"
+  // (uzun isim iki satirda kesilir). Aramada ve parti disindaki diger sekmelerde
+  // boy alt sinirdir: stok / kategori satiri olan kart buyuyebilir.
   const [kartBoy,setKartBoy] = useState(null);
   const bos = q ? !filteredProducts.length : !partiSuzulu.length;
   useLayoutEffect(()=>{
@@ -110,7 +114,7 @@ function HizliMenu({ menu, katalog, adet, items, fiyat, busy, arama, setArama, y
     window.addEventListener("resize",olc);
     return ()=>{ if (ro) ro.disconnect(); window.removeEventListener("resize",olc); };
   },[yogun,sekme,!!q,menu.tumMenu,menu.hhNot,bos]);
-  const sabitBoy = yogun && kartBoy && partiListe && !q;
+  const sabitBoy = yogun && kartBoy && !q && (partiListe || sekme==="sik");
   const counts = new Map();
   for (const it of items) counts.set(it.product_id,(counts.get(it.product_id)||0)+kalan(it));
   const groups = new Map();
@@ -185,9 +189,9 @@ export default function HizliSiparis({ menu, order, items, where, uyeAdi, custom
   onAdjust, undoCount, leaving, onStay, warning, onReview, overlay, onDismissOverlay,
   undo, onUndo, busy, saving, fiyatBekle, fiyatHatasi, fiyatYenile, ikram, tutar, armed, adet, setAdet, fiyat }) {
   const [arama,setArama]=useState(!!menu.prodSearch);
-  // Yatay tablet + parti gorunumu: 4 sutun x 5 sira, adisyon biraz dar (hs-yogun).
-  const genis=useGenisEkran();
-  const yogun=!!menu.partiAktif && genis;
+  // Yatay tablet: 4 sutun x 5 sira, adisyon biraz dar (hs-yogun). Parti acik
+  // da olsa kapali da olsa ayni duzen; dikey tablet ve telefon eski duzende.
+  const yogun=useGenisEkran();
   const nameClose=useRef(null);
   const [panel,setPanel]=useState("");
   const [custom,setCustom]=useState("");

@@ -168,9 +168,7 @@ export function sikSirasi(db,staffId,gun) {
 // beklemek, en yogun anda ekrani yavaslatirdi.
 export const GENEL_BEKLE = 1500, GENEL_ARA = 5 * 60000;
 const genelOnbellek = new Map();   // anahtar -> { ids, hata, soz }
-export function genelSikSirasi(db,storeId,gun,bekle=GENEL_BEKLE) {
-  if (!storeId) return Promise.resolve([]);
-  const key = storeId + gun;
+function sinirliSira(key,sorgu,bekle) {
   let k = genelOnbellek.get(key);
   if (k && k.ids) return Promise.resolve(k.ids);
   if (k && k.hata) {
@@ -179,11 +177,6 @@ export function genelSikSirasi(db,storeId,gun,bekle=GENEL_BEKLE) {
   }
   if (!k) {
     const yeni = { ids:null, hata:0, soz:null };
-    const sorgu = async () => {
-      const {data,error} = await db.rpc("nip_cok_satanlar",{p_store_id:storeId});
-      if (error || !Array.isArray(data)) throw error || new Error("Çok satanlar okunamadı");
-      return data.map(r=>r.product_id).filter(Boolean);
-    };
     yeni.soz = sorgu().then(
       ids=>{yeni.ids=ids;return ids;},
       ()=>{yeni.hata=Date.now()+GENEL_ARA;return [];});
@@ -193,4 +186,24 @@ export function genelSikSirasi(db,storeId,gun,bekle=GENEL_BEKLE) {
   let z;
   const sure = new Promise(r=>{z=setTimeout(()=>r([]),bekle);});
   return Promise.race([k.soz,sure]).finally(()=>clearTimeout(z));
+}
+const idler = async (istek,ad) => {
+  const {data,error} = await istek;
+  if (error || !Array.isArray(data)) throw error || new Error(ad+" okunamadı");
+  return data.map(r=>r.product_id).filter(Boolean);
+};
+export function genelSikSirasi(db,storeId,gun,bekle=GENEL_BEKLE) {
+  if (!storeId) return Promise.resolve([]);
+  return sinirliSira(storeId + gun,async()=>idler(db.rpc("nip_cok_satanlar",{p_store_id:storeId}),"Çok satanlar"),bekle);
+}
+
+// MEKANIN BU SAAT DILIMINDE en cok satanlari (gunduz / aksam; lib/partiSik.js
+// SIK_DILIMLER). "Sik" ekraninin ilk kademesi: gunduz kahve, aksam bira one
+// gecer. Sayim sunucuda (nip_cok_satanlar_dilim, son 60 gun). genelSikSirasi
+// ile ayni kural: hesap ekranini bekletmez, hatayi GENEL_ARA boyunca hatirlar.
+// `dilim` = { bas, bit } (Istanbul saati, bit haric; bas > bit gece yarisini asar).
+export function dilimSikSirasi(db,storeId,gun,dilim,bekle=GENEL_BEKLE) {
+  if (!storeId || !dilim) return Promise.resolve([]);
+  return sinirliSira(storeId + gun + "|" + dilim.bas + "-" + dilim.bit,
+    async()=>idler(db.rpc("nip_cok_satanlar_dilim",{p_store_id:storeId,p_bas:dilim.bas,p_bit:dilim.bit}),"Saat dilimi sırası"),bekle);
 }

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { setImmediate as settle } from "node:timers/promises";
-import { hizliKayit, tutarHesapla, kayitFarki, sikSirasi, genelSikSirasi, GENEL_BEKLE, GENEL_ARA } from "../src/lib/hizliKayit.js";
+import { hizliKayit, tutarHesapla, kayitFarki, sikSirasi, genelSikSirasi, dilimSikSirasi, GENEL_BEKLE, GENEL_ARA } from "../src/lib/hizliKayit.js";
 
 const bira = {
   order_id: "o1", product_name: "Bira", final_price: 280,
@@ -343,4 +343,28 @@ test("venue-wide ranking remembers a failure for five minutes, then asks again",
   t.mock.timers.tick(1);
   assert.deepEqual(await genelSikSirasi(db,"hata","01"),["a"]);
   assert.equal(count,2,"bes dakika sonra yeniden sorar");
+});
+
+test("saat dilimi sirasi: dilimin saatleriyle sorulur, dilim basina bir kez; genel sirayla karismaz", async()=>{
+  const cagri=[];
+  const db={rpc:(ad,arg)=>{cagri.push([ad,arg]);return Promise.resolve({data:ad==="nip_cok_satanlar_dilim"?[{product_id:arg.p_bas===5?"kahve":"bira"},{product_id:null}]:[{product_id:"genel"}]});}};
+  const gunduz={bas:5,bit:19}, aksam={bas:19,bit:5};
+  assert.deepEqual(await dilimSikSirasi(db,"d1","01",gunduz),["kahve"]);
+  assert.deepEqual(await dilimSikSirasi(db,"d1","01",gunduz),["kahve"]);
+  assert.deepEqual(await dilimSikSirasi(db,"d1","01",aksam),["bira"]);
+  assert.deepEqual(await genelSikSirasi(db,"d1","01"),["genel"]);
+  assert.deepEqual(cagri.map(c=>c[0]),["nip_cok_satanlar_dilim","nip_cok_satanlar_dilim","nip_cok_satanlar"]);
+  assert.deepEqual(cagri[0][1],{p_store_id:"d1",p_bas:5,p_bit:19});
+  assert.deepEqual(cagri[1][1],{p_store_id:"d1",p_bas:19,p_bit:5});
+  assert.deepEqual(await dilimSikSirasi(db,null,"01",gunduz),[]);
+  assert.deepEqual(await dilimSikSirasi(db,"d1","01",null),[]);
+  assert.equal(cagri.length,3);
+});
+
+test("saat dilimi sirasi: fonksiyon yoksa bos doner, hesap ekrani acilir; hata hatirlanir",async()=>{
+  let n=0;
+  const db={rpc:()=>{n++;return Promise.resolve({data:null,error:{message:"function does not exist"}});}};
+  assert.deepEqual(await dilimSikSirasi(db,"d2","01",{bas:5,bit:19}),[]);
+  assert.deepEqual(await dilimSikSirasi(db,"d2","01",{bas:5,bit:19}),[]);
+  assert.equal(n,1);
 });
