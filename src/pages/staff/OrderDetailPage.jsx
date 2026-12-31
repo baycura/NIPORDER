@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { uyar } from "../../lib/uyar.js";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { supabase } from "../../lib/supabase.js";
-import { hizliKayit, adetDegisebilir, tutarHesapla, kayitFarki, sikSirasi } from "../../lib/hizliKayit.js";
+import { hizliKayit, adetDegisebilir, tutarHesapla, kayitFarki, sikSirasi, genelSikSirasi } from "../../lib/hizliKayit.js";
 import { happyHourPrices, hhSadeceUyeMi } from "../../lib/happyHour.js";
 import { optionsText, optionMod } from "../../lib/productOptions.js";
 import { useAuth } from "../../contexts/AuthContext.jsx";
@@ -106,7 +106,7 @@ export default function OrderDetailPage() {
     // gosteriyordu. Parti izgarasinda tahsilattan sonra siradaki hesap aynı
     // sayfada aciliyor; eski urun adi serit'te asili kalmasin.
     setSonEklenen(null);
-    const [{data:o}, {data:its}, {data:cats}, {data:prods}, {data:tabs}, {data:custs}, {data:stf}, frequentIds, {data:hhRules}, {data:hhAyar}] = await Promise.all([
+    const [{data:o}, {data:its}, {data:cats}, {data:prods}, {data:tabs}, {data:custs}, {data:stf}, frequentIds, genelIds, {data:hhRules}, {data:hhAyar}] = await Promise.all([
       supabase.from("orders").select("*, stores:origin_store_id(slug, name)").eq("id", orderId).maybeSingle(),
       supabase.from("order_items").select("*").eq("order_id", orderId).order("created_at"),
       supabase.from("categories").select("*").eq("is_active", true).order("sort_order"),
@@ -115,6 +115,7 @@ export default function OrderDetailPage() {
       supabase.from("customers").select("id, name, phone").order("name"),
       supabase.from("staff").select("id, name, role").eq("is_active", true),
       PROFIL==="nip" ? sikSirasi(supabase,staffUser?.id,businessDayStart().toISOString()) : [],
+      PROFIL==="nip" ? genelSikSirasi(supabase,staffUser?.store_ids?.[0],businessDayStart().toISOString()) : [],
       supabase.from("happy_hour_rules").select("*").eq("is_active", true),
       supabase.from("app_settings").select("value").eq("key", "hh_sadece_uye").order("updated_at", { ascending: false }).limit(1),
     ]);
@@ -131,7 +132,11 @@ export default function OrderDetailPage() {
     setOrder(o);
     setItems(its || []);
     setCategories(cats || []);
-    if (PROFIL==="nip") setSikUrunler(frequentIds.map(id=>prods.find(p=>p.id===id)).filter(Boolean));
+    if (PROFIL==="nip") {
+      setSikUrunler(frequentIds.slice(0,8).map(id=>prods.find(p=>p.id===id)).filter(Boolean));
+      setSikSira(frequentIds);
+      setGenelSira(genelIds);
+    }
     setProducts(prods || []);
     setCustomers(custs || []);
     setStaffList(stf || []);
@@ -527,6 +532,14 @@ export default function OrderDetailPage() {
 
   // Aksam trafiginde "latte" yazip aramak yerine tek dokunus.
   const [sikUrunler, setSikUrunler] = useState([]);
+  // Tam siklik sirasi (urun id'leri). Parti menusunde sabitlerden sonraki
+  // urunler buna gore dizilir — lib/partiSik.js.
+  const [sikSira, setSikSira] = useState([]);
+  // Mekanin genel cok satanlari (butun calisanlar). Parti kapaliyken Sik'ta
+  // calisanin kendi gecmisinden sonra gelir; parti menusunde "kalanlar" buna
+  // gore dizilir (parti tableti ortak hesap, kendi gecmisi neredeyse bos).
+  const [genelSira, setGenelSira] = useState([]);
+  const partiSira = genelSira.length ? genelSira : sikSira;
   useEffect(() => {
     if (!staffUser?.id || !products.length || PROFIL==="nip") return;
     const otuzGunOnce = new Date(Date.now() - 30 * 86400000).toISOString();
@@ -1017,7 +1030,7 @@ export default function OrderDetailPage() {
           onTahsil={hizliTahsil} tahsilBusy={tahsilBusy} onYeniHesap={yeniHesap}
           ikramKapanir={ikramKapanir} onIkramKapat={() => setIkramKapatAcik(true)}
           sonEklenen={sonEklenen} sonKalem={sonKalem} onSonAdet={sonAdet} onGeriAl={sonEklenenGeriAl}
-          partiAdet={partiAdet} tumMenu={tumMenu} onTumMenu={setTumMenu}
+          partiAdet={partiAdet} tumMenu={tumMenu} onTumMenu={setTumMenu} sikSira={partiSira}
           onListe={() => izgaraSec("kapali")}
           staffUser={staffUser} where={where} uyeAdi={uyeAdi}
         />
@@ -1262,7 +1275,7 @@ export default function OrderDetailPage() {
         <HizliSiparis key={orderId}
           menu={{products,categories,hhPrices:indirimAcik()?hhPrices:{},
             hhNot:hhSadeceUye && !order.customer_id && Object.keys(hhPrices).length ? "Happy hour yalnız üyelere. Önce üyeyi bağla." : "",
-            sikUrunler,partiAktif,partiAdet,tumMenu,onTumMenu:setTumMenu,takeawayMode,onTakeaway:setTakeawayMode,
+            sikUrunler,sikSira,genelSira,partiSira,partiAktif,partiAdet,tumMenu,onTumMenu:setTumMenu,takeawayMode,onTakeaway:setTakeawayMode,
             prodSearch,onSearch:setProdSearch,selectedCat:hizliKat,onCat:setHizliKat,onAdd:urunEkle,
             kapali,parlayanId:parlayan}}
           {...{order,items,where,uyeAdi,customers}} storeIds={staffUser?.store_ids}

@@ -15,6 +15,7 @@ import { girisDonusAdresi } from "../../lib/girisDonus.js";
 import { RESERVE_URL, RESERVE_KEY } from "../../lib/reserve.js";
 import { rezYerelOku, rezYerelSonBilinen } from "../../lib/rezKaynak.js";
 import { kvkkGuncelGetir, kvkkPendingKaydet, kvkkEksikMi } from "../../lib/kvkk.js";
+import { partiAcikMi } from "../../lib/parti.js";
 import Ikon from "../../components/Ikon.jsx";
 import Bildirim from "../../components/Bildirim.jsx";
 
@@ -664,9 +665,9 @@ export default function CustomerMenu() {
 
   const now = new Date();
   // PARTI MODU iki yoldan acilir:
-  //  1. MANUEL — vardiyadaki calisan Masalar ekranindaki dugmeye basar;
+  //  1. MANUEL — vardiyadaki calisan ana ekrandaki anahtara basar;
   //     party_manual_until damgasi konur (sunucu saati, mutlak an).
-  //  2. PROGRAMLI — eski davranis: party_mode_enabled + gun + saat penceresi.
+  //  2. PROGRAMLI — party_mode_enabled + secili gunler + saat penceresi.
   // Manuel yol mutlak zaman damgasi tasidigi icin cihaz saatinin kaymasindan
   // saat penceresi kadar etkilenmez.
   // EURO IPUCU — TL fiyatin yaninda kucuk, silik "≈ €5" (bkz. lib/euro.js).
@@ -677,10 +678,42 @@ export default function CustomerMenu() {
   const eurAcik = ozellik("eur") && euroGosterilsin(settings) && eurKur > 1 && ["en", "ru"].includes(lang);
   const eur = (tl) => (eurAcik ? euroYaz(tl, eurKur, eurAdim) : null);
 
-  const partyManual = !!(settings && settings.party_manual_until &&
-    now < new Date(settings.party_manual_until));
-  const partyMode = partyManual || !!(settings && settings.party_mode_enabled &&
-    isInRange(now, settings.party_mode_from, settings.party_mode_until));
+  // Kural tek yerde: lib/parti.js partiAcikMi (sunucudaki fn_is_party_now ile
+  // ayni). Eski satir party_days'e bakmiyordu: program acikken musteri menusu
+  // HER gece 22:00-04:00 parti menusune iniyordu, kasa ise yalniz secili
+  // gunlerde. Ana ekrandaki anahtarla kapatma (party_manual_off_until) da burada.
+  const partyMode = partiAcikMi(settings, now);
+
+  // PARTI AYARLARI TAZELENIR. Ayarlar yalniz menu acilirken okunuyordu: kasa
+  // partiyi erken actiginda (ya da kapattiginda) masada acik duran menu bunu
+  // sayfa yenilenene kadar gormuyor, normal menuden siparis gelmeye devam
+  // ediyordu. Ekran gorunurken dakikada bir ve ekrana donuste yalniz parti
+  // anahtarlari yeniden okunur. Anahtar cevrilince damga satiri SILINIR
+  // (nip_parti_ac), o yuzden once eskileri atilir, sonra gelenler yazilir.
+  // Hata = dokunma (bir an agsiz kalan telefon menuyu degistirmesin).
+  useEffect(() => {
+    if (!ozellik("parti") || !currentStoreId) return;
+    const ANAHTAR = ["party_mode_enabled", "party_mode_from", "party_mode_until", "party_days", "party_manual_until", "party_manual_off_until"];
+    let iptal = false;
+    const oku = async () => {
+      if (document.visibilityState !== "visible") return;
+      let yanit;
+      try { yanit = await supabase.from("app_settings").select("key,value").eq("store_id", currentStoreId).in("key", ANAHTAR); }
+      catch (e) { return; }
+      if (iptal || !yanit || yanit.error || !Array.isArray(yanit.data)) return;
+      setSettings(eski => {
+        if (!eski) return eski;                       // ilk yukleme henuz bitmedi
+        const yeni = { ...eski };
+        for (const k of ANAHTAR) delete yeni[k];
+        for (const r of yanit.data) yeni[r.key] = r.value;
+        return ANAHTAR.every(k => JSON.stringify(eski[k]) === JSON.stringify(yeni[k])) ? eski : yeni;
+      });
+    };
+    const z = setInterval(oku, 60000);
+    const uyan = () => { if (document.visibilityState === "visible") oku(); };
+    document.addEventListener("visibilitychange", uyan);
+    return () => { iptal = true; clearInterval(z); document.removeEventListener("visibilitychange", uyan); };
+  }, [currentStoreId]);
 
   // Uye sistemi: Google ile giren musteri + urun bazli sabit (₺) indirimleri
   const { customer, signInWithGoogle, signOut, loading: authLoading, refreshCustomer, acceptKvkk } = useAuth();
@@ -1677,6 +1710,14 @@ export default function CustomerMenu() {
     const ustler = menuCategories.filter(c => !c.parent_id || !ids.has(c.parent_id));
     return mutfakOneAl(ustler, mutfakUstKimligi(menuCategories));
   }, [menuCategories]);
+
+  // SECILI SEKME GORUNUR OLMALI. Parti acilinca icinde parti urunu olmayan
+  // sekmeler kalkar; menu o sirada (ya da acilista, "mutfak once" kurali
+  // yuzunden) kalkan bir sekmede duruyorsa musteri bos sayfa ("Bu kategoride
+  // ürün yok") goruyordu. Secili sekme listede yoksa ilk gorunen sekmeye gec.
+  useEffect(() => {
+    if (visibleCategories.length && !visibleCategories.some(c => c.id === selectedCat)) setSelectedCat(visibleCategories[0].id);
+  }, [visibleCategories, selectedCat]);
 
   // Ust kategori -> alt kategorileri (sort_order'a gore)
   const subCatsByParent = useMemo(() => {

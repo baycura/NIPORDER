@@ -4,6 +4,7 @@ import { supabase } from "../../lib/supabase.js";
 import { useAuth } from "../../contexts/AuthContext.jsx";
 import Ikon from "../../components/Ikon.jsx";
 import { sadelestir } from "../../lib/stockCount.js";
+import { sabitler, sabitMi, sabitSiraDegisiklikleri } from "../../lib/partiSik.js";
 
 const cv = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif";
 const hv = "'Bebas Neue','Barlow Condensed','Coolvetica Condensed',sans-serif";
@@ -31,6 +32,11 @@ const fmtTL = (n) => "₺" + Number(n || 0).toLocaleString("tr-TR", { maximumFra
 //
 // "Tukendi" ayri bir sey: is_available=false urunu HER YERDEN kaldirir (parti
 // menusu, normal menu, kasa). Alkol bitince tek dokunusla kapatmak icin.
+//
+// SIK'TA SABIT (31.12.2026): parti acikken kasadaki "Sık" ekraninin basinda
+// hangi urunlerin, hangi sirayla duracagi buradan secilir
+// (products.parti_sabit_sira; siralama kurali lib/partiSik.js). Kasa bu
+// listeyi oldugu gibi kullanir, urun adi koda yazili degildir.
 export default function PartyMenuPage() {
   const { staffUser } = useAuth();
   const storeIds = staffUser?.store_ids?.length ? staffUser.store_ids
@@ -43,21 +49,34 @@ export default function PartyMenuPage() {
   const [ara, setAra] = useState("");
   const [sadeceSecili, setSadeceSecili] = useState(false);
   const [bekleyen, setBekleyen] = useState({});   // { [id]: true } — istek ucarken
+  // parti_sabit_sira kolonu bu veritabaninda var mi. Yoksa (gocus henuz
+  // uygulanmadiysa, ya da ikinci isletmenin veritabaninda) sabit bolumu
+  // gizlenir, ekranin geri kalani eskisi gibi calisir.
+  const [sabitDestek, setSabitDestek] = useState(false);
+  const [sabitBusy, setSabitBusy] = useState(false);
   // Telefonda StaffLayout'un ust seridi (57px, sticky) yapiskan ozetin ustunu
   // ortuyordu. Masaustunde ust serit yok, kaydirma main'in icinde: 0 kalir.
   const isMobile = typeof window !== "undefined" ? window.innerWidth < 900 : true;
 
   const yukle = async () => {
     setHata(null);
-    const [{ data: cats }, { data: prods, error }, { data: ayarlar }] = await Promise.all([
+    const TEMEL = "id,name,price,category_id,is_available,show_in_party_menu,sort_order";
+    const urunSorgu = (kolonlar) => supabase.from("products").select(kolonlar)
+      .in("store_id", storeIds).order("sort_order");
+    const [{ data: cats }, ilk, { data: ayarlar }] = await Promise.all([
       supabase.from("categories").select("id,name,sort_order,parent_id,is_active")
         .in("store_id", storeIds).order("sort_order"),
-      supabase.from("products").select("id,name,price,category_id,is_available,show_in_party_menu,sort_order")
-        .in("store_id", storeIds).order("sort_order"),
+      urunSorgu(TEMEL + ",parti_sabit_sira"),
       supabase.from("app_settings").select("key,value")
         .in("store_id", storeIds)
         .in("key", ["party_mode_enabled", "party_mode_from", "party_mode_until"]),
     ]);
+    let { data: prods, error } = ilk;
+    let destek = !error;
+    if (error && /parti_sabit_sira/.test(String(error.message || ""))) {
+      ({ data: prods, error } = await urunSorgu(TEMEL));
+    }
+    setSabitDestek(destek);
     if (error) { setHata(error.message); setUrunler([]); return; }
     setKategoriler(cats || []);
     setUrunler(prods || []);
@@ -94,6 +113,54 @@ export default function PartyMenuPage() {
       setUrunler(list => list.map(x => idler.includes(x.id) ? { ...x, show_in_party_menu: !yeniDeger } : x));
       uyar("Kaydedilemedi: " + error.message);
     }
+  };
+
+  // SIK'TA SABIT — listeye ekle / cikar / bir yukari-asagi tasi. Sira 1'den
+  // bosluksuz tutulur; yalniz sirasi degisen urunler yazilir. Yazimlardan biri
+  // basarisiz olursa ekran sunucudaki gercek durumu yeniden okur.
+  const sabitListe = useMemo(() => sabitler(urunler || []), [urunler]);
+  const sabitIdler = sabitListe.map(u => u.id);
+  const sabitYaz = async (yeniIdSirasi) => {
+    if (sabitBusy) return;
+    const fark = sabitSiraDegisiklikleri(urunler || [], yeniIdSirasi);
+    if (!fark.length) return;
+    setSabitBusy(true);
+    const yeni = new Map(fark.map(f => [f.id, f.parti_sabit_sira]));
+    // Geri alma icin eski siralar. Hata olursa YALNIZ bu alan eski haline
+    // doner (degistir() ile ayni kalip): listeyi bastan okumak, o sirada
+    // yolda olan menu/tukendi dokunuslarini ekranda ezerdi; okuma da
+    // basarisiz olursa butun liste silinirdi.
+    const eski = new Map((urunler || []).filter(x => yeni.has(x.id)).map(x => [x.id, x.parti_sabit_sira ?? null]));
+    const uygula = (m) => setUrunler(list => (list || []).map(x => m.has(x.id) ? { ...x, parti_sabit_sira: m.get(x.id) } : x));
+    uygula(yeni);
+    let sonuc;
+    try {
+      sonuc = await Promise.all(fark.map(f =>
+        supabase.from("products").update({ parti_sabit_sira: f.parti_sabit_sira }).eq("id", f.id)));
+    } catch (e) { sonuc = [{ error: e }]; }
+    const hatali = sonuc.find(r => r.error);
+    if (hatali) {
+      // Uyari hemen: asagidaki okuma zayif sinyalde uzun surebilir.
+      uyar("Kaydedilemedi: " + (hatali.error?.message || "bağlantı yok"));
+      // Bir kismi yazilmis olabilir: sunucudaki gercek siralari oku; okunamazsa
+      // ekrani dokunustan onceki haline dondur. Liste hic silinmez.
+      let gercek = null;
+      try {
+        const { data, error } = await supabase.from("products").select("id,parti_sabit_sira").in("id", [...yeni.keys()]);
+        if (!error && Array.isArray(data)) gercek = new Map(data.map(r => [r.id, r.parti_sabit_sira ?? null]));
+      } catch (e) { /* okunamadi: asagida eski hale don */ }
+      uygula(gercek || eski);
+    }
+    setSabitBusy(false);
+  };
+  const sabitEkle = (u) => sabitYaz([...sabitIdler, u.id]);
+  const sabitCikar = (u) => sabitYaz(sabitIdler.filter(id => id !== u.id));
+  const sabitTasi = (u, yon) => {
+    const i = sabitIdler.indexOf(u.id), j = i + yon;
+    if (i < 0 || j < 0 || j >= sabitIdler.length) return;
+    const y = [...sabitIdler];
+    [y[i], y[j]] = [y[j], y[i]];
+    sabitYaz(y);
   };
 
   const katAd = useMemo(() => {
@@ -158,6 +225,12 @@ export default function PartyMenuPage() {
     border: `1px solid ${aktif ? C.accent : C.line}`,
   });
 
+  const okDugme = (pasif) => ({
+    width: 40, height: 40, flexShrink: 0, borderRadius: 9, background: "transparent",
+    border: `1px solid ${C.line}`, color: pasif ? "#3A3A3A" : C.ink,
+    cursor: pasif ? "default" : "pointer", display: "flex", alignItems: "center", justifyContent: "center",
+  });
+
   return (
     <div style={{ fontFamily: cv, color: C.ink, maxWidth: 720, margin: "0 auto", paddingBottom: 40 }}>
       <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
@@ -204,6 +277,58 @@ export default function PartyMenuPage() {
             Sadece seçililer{ozet.secili > 0 ? ` (${ozet.secili})` : ""}
           </button>
         </div>
+
+        {/* SIK'TA SABIT: parti acikken kasadaki Sık ekraninin basi. Arama ya
+            da "Sadece seçililer" acikken gizlenir: arama kutusu parti gecesi
+            "Tükendi"ye giden kisa yol, sonuc bu kartin altinda kalmasin. */}
+        {sabitDestek && !ara.trim() && !sadeceSecili && (
+          <div style={{ ...kart, marginBottom: 10 }}>
+            <div style={{ fontSize: 15, fontWeight: 800 }}>Sık ekranında sabit ürünler</div>
+            <div style={{ fontSize: 12, color: C.faint, marginTop: 4, lineHeight: 1.55 }}>
+              Parti açıkken kasadaki <b style={{ color: C.muted }}>Sık</b> ekranının başında bu sırayla durur,
+              yerleri değişmez. Kalan parti ürünleri arkadan gelir: önce alkol, sonda soğuk içecek ve kahve;
+              kendi içinde en çok eklenen öne geçer.
+            </div>
+            {sabitListe.length === 0 ? (
+              <div style={{ fontSize: 12, color: C.muted, marginTop: 10, lineHeight: 1.5 }}>
+                Sabit ürün yok. Aşağıda parti menüsündeki bir ürünün yanındaki <b style={{ color: C.ink }}>Sabitle</b>'ye dokun.
+              </div>
+            ) : (
+              <div style={{ marginTop: 10, border: `1px solid ${C.line}`, borderRadius: 10, overflow: "hidden" }}>
+                {sabitListe.map((u, i) => {
+                  const not = !u.is_available ? "tükendi — Sık'ta görünmez"
+                    : !u.show_in_party_menu ? "parti menüsünde değil — Sık'ta görünmez" : "";
+                  return (
+                    <div key={u.id} style={{
+                      display: "flex", alignItems: "center", gap: 7, padding: "7px 8px 7px 12px",
+                      borderTop: i === 0 ? "none" : `1px solid ${C.line}`, opacity: sabitBusy ? 0.6 : 1,
+                    }}>
+                      <div style={{ width: 18, flexShrink: 0, fontSize: 12, fontWeight: 800, color: C.muted,
+                                    fontVariantNumeric: "tabular-nums" }}>{i + 1}</div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 14, fontWeight: 700, overflow: "hidden",
+                                      textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{u.name}</div>
+                        <div style={{ fontSize: 12, color: not ? C.down : C.faint, marginTop: 1 }}>
+                          {not || katAd[u.category_id] || ""}
+                        </div>
+                      </div>
+                      <button onClick={() => sabitTasi(u, -1)} disabled={i === 0 || sabitBusy}
+                        aria-label={u.name + " — bir yukarı"} style={okDugme(i === 0)}><Ikon ad="yukari" boy={16} /></button>
+                      <button onClick={() => sabitTasi(u, 1)} disabled={i === sabitListe.length - 1 || sabitBusy}
+                        aria-label={u.name + " — bir aşağı"} style={okDugme(i === sabitListe.length - 1)}><Ikon ad="asagi" boy={16} /></button>
+                      <button onClick={() => sabitCikar(u)} disabled={sabitBusy}
+                        aria-label={u.name + " — sabitlerden çıkar"} style={{
+                          minHeight: 40, padding: "8px 10px", borderRadius: 9, cursor: "pointer", flexShrink: 0,
+                          fontFamily: cv, fontSize: 11, fontWeight: 800, background: "transparent",
+                          color: C.faint, border: `1px solid ${C.line}`,
+                        }}>Çıkar</button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Yapiskan ozet: kac urun secili ve kac kategori kisitlanmis. */}
         <div style={{
@@ -297,6 +422,20 @@ export default function PartyMenuPage() {
                       </div>
                     </div>
 
+                    {/* Sabitle: yalniz parti menusundeki, satistaki urunde.
+                        Sabit olana dokunmak sabitlerden cikarir. */}
+                    {sabitDestek && secili && !tukendi && (
+                      <button onClick={() => (sabitMi(u) ? sabitCikar(u) : sabitEkle(u))} disabled={sabitBusy}
+                        title={sabitMi(u) ? "Sık ekranında sabit — çıkarmak için dokun" : "Sık ekranının başına sabitle"}
+                        style={{
+                          minHeight: 38, padding: "8px 10px", borderRadius: 9, cursor: "pointer",
+                          fontFamily: cv, fontSize: 11, fontWeight: 800, flexShrink: 0,
+                          background: sabitMi(u) ? C.accent : "transparent",
+                          color: sabitMi(u) ? "#000" : C.faint,
+                          border: `1px solid ${sabitMi(u) ? C.accent : C.line}`,
+                        }}>{sabitMi(u) ? "Sabit" : "Sabitle"}</button>
+                    )}
+
                     {/* Tukendi: is_available=false — urunu HER menuden kaldirir.
                         Alkol bitince tek dokunus. */}
                     <button onClick={() => degistir(u, "is_available", tukendi)}
@@ -321,6 +460,10 @@ export default function PartyMenuPage() {
           <br />
           <b style={{ color: C.muted }}>Tükendi</b> = ürün her yerden kalkar: parti menüsü, normal menü, kasa.
           Stok gelince "Geri al".
+          {sabitDestek && (<>
+            <br />
+            <b style={{ color: C.muted }}>Sabitle</b> = ürün kasadaki Sık ekranının başında, yukarıdaki sırada durur.
+          </>)}
         </div>
       </>)}
     </div>

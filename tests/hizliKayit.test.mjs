@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { setImmediate as settle } from "node:timers/promises";
-import { hizliKayit, tutarHesapla, kayitFarki, sikSirasi } from "../src/lib/hizliKayit.js";
+import { hizliKayit, tutarHesapla, kayitFarki, sikSirasi, genelSikSirasi, GENEL_BEKLE, GENEL_ARA } from "../src/lib/hizliKayit.js";
 
 const bira = {
   order_id: "o1", product_name: "Bira", final_price: 280,
@@ -287,4 +287,60 @@ test("opening a ticket while the tables page loads reuses the first request", as
   await sikSirasi(db,"staff-b","01");
   await sikSirasi(db,"staff-a","02");
   assert.equal(count,3);
+});
+
+test("venue-wide ranking: one request per store and day, empty on error", async () => {
+  let count=0;
+  const db = {rpc(ad,arg){count++;assert.equal(ad,"nip_cok_satanlar");assert.deepEqual(arg,{p_store_id:"m1"});
+    return Promise.resolve({data:[{product_id:"a",adet:9},{product_id:null,adet:3},{product_id:"b",adet:2}],error:null});}};
+  const a=genelSikSirasi(db,"m1","01"), b=genelSikSirasi(db,"m1","01");
+  assert.deepEqual(await a,["a","b"]);
+  assert.deepEqual(await b,["a","b"]);
+  assert.deepEqual(await genelSikSirasi(db,"m1","01"),["a","b"]);
+  assert.equal(count,1,"ayni magaza ve gun icin tek istek");
+  assert.deepEqual(await genelSikSirasi(db,"m1","02"),["a","b"]);
+  assert.equal(count,2,"yeni is gunu yeniden sorar");
+  assert.deepEqual(await genelSikSirasi(db,null,"01"),[]);
+  assert.equal(count,2);
+  const patlayan={rpc(){throw new Error("ag yok");}};
+  assert.deepEqual(await genelSikSirasi(patlayan,"m2","01"),[]);
+  const bos={rpc(){count++;return Promise.resolve({data:[],error:null});}};
+  assert.deepEqual(await genelSikSirasi(bos,"m3","01"),[]);
+  assert.deepEqual(await genelSikSirasi(bos,"m3","01"),[]);
+  assert.equal(count,3,"bos sonuc da saklanir (yeni mekan)");
+});
+
+test("venue-wide ranking never holds the ticket screen: slow answer gives [] now, the real list later", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let coz, count=0;
+  const db = {rpc(){count++;return new Promise(r=>{coz=r;});}};
+  const ilk=genelSikSirasi(db,"yavas","01");
+  let bitti=false; ilk.then(()=>{bitti=true;});
+  await settle();
+  assert.equal(bitti,false,"sure dolmadan beklenir");
+  t.mock.timers.tick(GENEL_BEKLE);
+  assert.deepEqual(await ilk,[],"sure dolunca bos liste: hesap ekrani acilir");
+  const ikinci=genelSikSirasi(db,"yavas","01");
+  assert.equal(count,1,"suren istek yeniden baslatilmaz");
+  coz({data:[{product_id:"x",adet:4}],error:null});
+  assert.deepEqual(await ikinci,["x"],"istek bitince bekleyen cagri gercek listeyi alir");
+  assert.deepEqual(await genelSikSirasi(db,"yavas","01"),["x"]);
+  assert.equal(count,1);
+});
+
+test("venue-wide ranking remembers a failure for five minutes, then asks again", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout","Date"], now: 1_800_000_000_000 });
+  let count=0, fail=true;
+  const db = {rpc(){count++;return Promise.resolve(fail ? {data:null,error:{message:"yok"}} : {data:[{product_id:"a",adet:1}],error:null});}};
+  assert.deepEqual(await genelSikSirasi(db,"hata","01"),[]);
+  assert.deepEqual(await genelSikSirasi(db,"hata","01"),[]);
+  assert.deepEqual(await genelSikSirasi(db,"hata","01"),[]);
+  assert.equal(count,1,"hata sonrasi her acilista yeniden sorulmaz");
+  fail=false;
+  t.mock.timers.tick(GENEL_ARA-1);
+  assert.deepEqual(await genelSikSirasi(db,"hata","01"),[]);
+  assert.equal(count,1);
+  t.mock.timers.tick(1);
+  assert.deepEqual(await genelSikSirasi(db,"hata","01"),["a"]);
+  assert.equal(count,2,"bes dakika sonra yeniden sorar");
 });

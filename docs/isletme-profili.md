@@ -468,10 +468,67 @@ olarak değiştirelim."
   (çalışır; yalnız yazı). Geçiş günü tek göçle değişecek.
 
 ## Partiler
-- **Çar / Cum / Cmt, 22:00 sonrası.**
+- **Parti geceleri 22:00 sonrası.** Günler Ayarlar'daki programdan okunur
+  (ilk karar Çar / Cum / Cmt idi; 31.12.2026'da program Per / Cum / Cmt).
 - **Giriş ücretsiz** — parti geliri tamamen bar/masa satışından.
 - **Çıkarım:** Parti geliri raporu, sipariş zaman damgasından türetilir
   (ayrı kapı/bilet modülü gerekmez). Günlük / aylık / yıllık parti cirosu.
+
+### Parti menüsü: program, anahtar, "Sık" (sahip, 2026-12-31)
+- **Parti menüsü açıkken** kasa ve müşteri menüsü yalnız "parti menüsünde"
+  işaretli ürünleri gösterir; stok düşümü parti reçete satırlarını kullanır.
+- **Program** Ayarlar'dan gelir (günler + saat; 31.12.2026'da Per–Cum–Cmt
+  22:00–04:00). Günler koda yazılmaz. Gece yarısından sonraki saatler bir
+  önceki günün gecesine sayılır (Perşembe 03:00 = Çarşamba gecesi).
+- **Anahtar ana ekranda** (Sipariş sayfasının başı, NIP profili): "Parti
+  bazen erken başlayabilir." Elle açılan parti kendiliğinden kapanır:
+  08:00'den önce açıldıysa o sabah 05:00'te, 08:00 ve sonrasında açıldıysa
+  ertesi sabah 05:00'te; her durumda en az 2 saat açık kalır (03:52'de
+  açılan 05:52'de kapanır, ertesi güne sarkmaz). Onay sorusu bu saati söyler
+  (`manuelBitis`, sunucudaki `nip_parti_ac` ile aynı hesap). Program
+  saatindeyken kapatmak o geceyi kapatır; sonraki parti gecesinde program
+  yine kendiliğinden açar.
+- Anahtar ekranda dururken kendini tazeler (15 sn, ekrana dönüş, yeni
+  sipariş): 22:00'de program açılınca ya da başka cihazdan çevrilince
+  görünür. Durum okunamazsa bilinen durum değişmez; hiç okunamadıysa anahtar
+  yerine "durum okunamadı" satırı çıkar (yanlışlıkla "Kapalı" gösterip
+  partiyi yeniden açtırmasın).
+- Kural üç yerde AYNI: `fn_is_party_now` (stok), `nip_parti_durum` (kasa +
+  anahtar), `src/lib/parti.js` `partiAcikMi` (müşteri menüsü). Sıra: elle
+  açıldı → açık; elle kapatıldı (`party_manual_off_until`) → kapalı; yoksa
+  program. Müşteri menüsü eskiden seçili günlere bakmıyordu (her gece
+  22:00–04:00 parti menüsüne düşüyordu); artık kasayla aynı kuralı okur ve
+  açık dururken parti ayarlarını dakikada bir yeniden okur (kasa partiyi
+  açınca masadaki menü de sayfa yenilenmeden parti menüsüne iner). Seçili
+  sekme parti menüsünde yoksa ilk görünen sekmeye geçilir.
+- **Bozuk ayar satışı durduramaz.** Parti saati boş ya da okunamaz
+  kaydedilirse program kapalı sayılır; `fn_is_party_now` hiçbir durumda hata
+  vermez (stok tetikleyicilerinden çağrılır: eskiden boş saat, mutfağa ürün
+  göndermeyi ve ödeme almayı hata verdiriyordu). Ayarlar ekranı boş saati
+  kaydetmez, ekranda görünen varsayılanı (22:00 / 04:00) yazar.
+- **Parti açıkken "Sık":** önce sabit ürünler (sahibin sırası: fıçı biralar,
+  cin, Pornstar Martini, Green Jersey, shot, Heineken şişe), sonra kalanlar —
+  alkol önde, soğuk içecek ve kahve sonda; kendi içinde mekânın çok
+  satanları öne. Sabit liste Parti Menüsü ekranından yönetilir
+  (`products.parti_sabit_sira`), ürün adı koda yazılmaz.
+- **Yatay tablette parti kasası (sahip, 31.12.2026):** liste görünümünde
+  ürünler 4 sütun, "Sık" 20 üründür ve 5 sıra kaydırmadan görünür (kutu boyu
+  ekrana göre ölçülür: `satirBoyu`); adisyon bölümü biraz daralır
+  (ekranın %29'u, 240–340 px). Kısa ekranda yazı küçülür, uzun ad tek satıra
+  iner ("…"). Parti kapalıyken, dikey tablette ve telefonda düzen değişmez.
+  Şerit (ızgara) görünümünde "Sık" 15 üründür: 5 sütun × 3 satır.
+- **Yenile düğmesi:** ana ekrana eklenen uygulamada tarayıcının yenile tuşu
+  yok. Düğme üç yerde: panelin başı (kenar çubuğunda marka satırı, telefonda
+  üst şerit), hızlı sipariş ekranında "•••" menüsü ("Sayfayı yenile"), şerit
+  görünümünün başlığı. Sayfayı baştan yükler; oturum ve açık hesap kalır.
+- **Parti kapalıyken "Sık" (8 ürün):** çalışanın kendi en çok ekledikleri →
+  mekânın son 30 günde çok satanları (`nip_cok_satanlar`) → menünün başı.
+  Raf ürünleri (sabun, kolye, tişört) dolgu olmaz; gerçekten sık satılıyorsa
+  girer, stoğu bitmişse giremez. Kural: `src/lib/partiSik.js`.
+- `nip_cok_satanlar` hesabın açıldığı mağazaya göre sayar (mutfak ürünleri
+  PARIS hesabında satılınca PARIS'in listesine girer). Hesap ekranı bu
+  listeyi en çok 1,5 sn bekler; gelmezse o seferlik çalışanın kendi sırasıyla
+  açılır, hata verirse 5 dakika yeniden sorulmaz.
 
 ## Cihazlar
 - Ortak tablet (kasa/mutfak) + her personelin kendi telefonu.

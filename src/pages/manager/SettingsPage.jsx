@@ -76,7 +76,23 @@ export default function SettingsPage() {
     setBusy(true);
     // PK (key, store_id) — store_id gonderilmezse ve onConflict "key" olursa
     // Postgres 42P10 verir ve kayit SESSIZCE duserdi. Hatalari da gosteriyoruz.
-    const rows = Object.entries(settings).map(([key, value]) => ({ key, value, store_id: PARIS_STORE_ID }));
+    // Parti anahtarinin damgalari (party_manual_until / _off_until) ayar degil,
+    // ANLIK durumdur ve yalniz nip_parti_ac yazar. Bu sayfa acikken biri
+    // anahtari cevirdiyse, buradaki eski deger kaydedilince parti kendiliginden
+    // yeniden acilir/kapanirdi — o yuzden kayda hic girmezler.
+    // PARTI SAATI BOS KAYDEDILMEZ. Saat kutusu silinince deger "" oluyor, ekran
+    // ise 22:00 gostermeye devam ediyordu; "" kaydedilince sunucu saati
+    // okuyamiyor, eski surumde bu SATISI durduruyordu (stok tetikleyicisi hata
+    // veriyordu). Gecersiz ya da eksik saat, ekranda gorunen varsayilanla yazilir.
+    const saatMi = (v) => /^([01]?\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(String(v ?? ""));
+    const kayit = { ...settings };
+    if (["party_mode_enabled", "party_mode_from", "party_mode_until"].some(k => k in kayit)) {
+      if (!saatMi(kayit.party_mode_from)) kayit.party_mode_from = "22:00";
+      if (!saatMi(kayit.party_mode_until)) kayit.party_mode_until = "04:00";
+    }
+    const rows = Object.entries(kayit)
+      .filter(([key]) => key !== "party_manual_until" && key !== "party_manual_off_until")
+      .map(([key, value]) => ({ key, value, store_id: PARIS_STORE_ID }));
     const { error } = await supabase.from("app_settings").upsert(rows, { onConflict: "key,store_id" });
     if (error) { setBusy(false); uyar("Ayarlar kaydedilemedi: " + (error.message || "bilinmeyen hata")); return; }
     // Dugme tazeleme bitene kadar mesgul kalir: arada "Ayarları Kaydet" yazip
@@ -119,8 +135,8 @@ export default function SettingsPage() {
           </div>
         </Field>
         <div style={{display:"flex",gap:8}}>
-          <Field label="BAŞLANGIÇ" style={{flex:1}}><input type="time" value={partyFrom} onChange={e=>setKey("party_mode_from", e.target.value)} style={inputS}/></Field>
-          <Field label="BİTİŞ" style={{flex:1}}><input type="time" value={partyUntil} onChange={e=>setKey("party_mode_until", e.target.value)} style={inputS}/></Field>
+          <Field label="BAŞLANGIÇ" style={{flex:1}}><input type="time" value={partyFrom} onChange={e=>{ if (e.target.value) setKey("party_mode_from", e.target.value); }} style={inputS}/></Field>
+          <Field label="BİTİŞ" style={{flex:1}}><input type="time" value={partyUntil} onChange={e=>{ if (e.target.value) setKey("party_mode_until", e.target.value); }} style={inputS}/></Field>
         </div>
         <div style={{fontSize:11,color:"#888",marginTop:6,lineHeight:1.6}}>
           Şu anki ayar: <b style={{color:"#FFFFFF"}}>{partyDays.length ? partyDays.map(n=>DAYS.find(d=>d[0]===n)?.[1]).join(", ") : "gün seçilmedi"}</b> günleri {partyFrom}–{partyUntil}.
