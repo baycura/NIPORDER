@@ -135,6 +135,8 @@ export function kayitFarki(hedef, guncel) {
 }
 
 // Sık kullanılanları bir kez oku, liste ve sipariş ekranları aynı isteği paylaşsın.
+// Dönen liste TAM sıralamadır (en çok eklenenden aza): "Sık" sekmesi ilk sekizi
+// alır, parti menüsü kalan ürünleri bu sıraya göre dizer (lib/partiSik.js).
 const sikOnbellek = new Map();
 export function sikSirasi(db,staffId,gun) {
   if (!staffId) return Promise.resolve([]);
@@ -146,9 +148,49 @@ export function sikSirasi(db,staffId,gun) {
     if (error || !data) throw error || new Error("Sık ürünler okunamadı");
     const say = new Map();
     for (const r of data) if (r.product_id) say.set(r.product_id,(say.get(r.product_id)||0)+1);
-    return [...say.keys()].sort((a,b)=>say.get(b)-say.get(a)).slice(0,8);
+    return [...say.keys()].sort((a,b)=>say.get(b)-say.get(a));
   };
   const pending=sorgu().catch(()=>{sikOnbellek.delete(key);return [];});
   sikOnbellek.set(key,pending);
   return pending;
+}
+
+// MEKANIN son 30 gunde en cok satanlari (butun calisanlar), en cok satandan
+// aza. "Sik" ekrani calisanin kendi gecmisi yetmedigi yerde bununla dolar
+// (lib/partiSik.js normalSik) ve parti menusunde "kalanlar" bu siraya gore
+// dizilir. Sayim sunucuda (nip_cok_satanlar).
+//
+// HESAP EKRANINI BEKLETMEZ: bu liste yalniz SIRALAMA icin, hesabin acilmasi
+// ona bagli olamaz. Cevap GENEL_BEKLE icinde gelmezse o seferlik bos liste
+// doner (ekran calisanin kendi sirasiyla acilir), istek arkada surer ve
+// bitince sonraki acilislar onu kullanir. Hata verirse (fonksiyon yok, ag
+// yok) GENEL_ARA boyunca yeniden sorulmaz: her hesap acilisinda ayni hatayi
+// beklemek, en yogun anda ekrani yavaslatirdi.
+export const GENEL_BEKLE = 1500, GENEL_ARA = 5 * 60000;
+const genelOnbellek = new Map();   // anahtar -> { ids, hata, soz }
+export function genelSikSirasi(db,storeId,gun,bekle=GENEL_BEKLE) {
+  if (!storeId) return Promise.resolve([]);
+  const key = storeId + gun;
+  let k = genelOnbellek.get(key);
+  if (k && k.ids) return Promise.resolve(k.ids);
+  if (k && k.hata) {
+    if (Date.now() < k.hata) return Promise.resolve([]);
+    k = null;
+  }
+  if (!k) {
+    const yeni = { ids:null, hata:0, soz:null };
+    const sorgu = async () => {
+      const {data,error} = await db.rpc("nip_cok_satanlar",{p_store_id:storeId});
+      if (error || !Array.isArray(data)) throw error || new Error("Çok satanlar okunamadı");
+      return data.map(r=>r.product_id).filter(Boolean);
+    };
+    yeni.soz = sorgu().then(
+      ids=>{yeni.ids=ids;return ids;},
+      ()=>{yeni.hata=Date.now()+GENEL_ARA;return [];});
+    genelOnbellek.set(key,yeni);
+    k = yeni;
+  }
+  let z;
+  const sure = new Promise(r=>{z=setTimeout(()=>r([]),bekle);});
+  return Promise.race([k.soz,sure]).finally(()=>clearTimeout(z));
 }

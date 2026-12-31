@@ -54,6 +54,17 @@ function ServiceShell() {
       <Ikon ad={qr.sesAcik ? "ses" : "sessiz"} boy={17}/>QR
     </button>
   );
+  // YENILE DUGMESI (sahip, 31.12.2026: "bir de bir yenileme butonu bir yere").
+  // Ana ekrana eklenen uygulamada tarayicinin yenile tusu yok; yeni surumu
+  // almak ya da takilan ekrani tazelemek icin uygulamayi kapatip acmak
+  // gerekiyordu. Sayfayi bastan yukler; oturum ve acik sayfa yerinde kalir.
+  const yenileDugmesi = (
+    <button onClick={() => window.location.reload()} aria-label="Sayfayı yenile" title="Yenile"
+      style={{display:"flex",alignItems:"center",justifyContent:"center",width:44,height:44,borderRadius:8,flexShrink:0,
+              background:"none",border:"1px solid #2A2A2A",color:"#F0EDE8",cursor:"pointer"}}>
+      <Ikon ad="yenile" boy={18}/>
+    </button>
+  );
   const color = roleColor[staffUser?.role] || "#888";
   const displayRole = gorunenUnvan(staffUser);
   const [isMobile, setIsMobile] = useState(typeof window !== "undefined" ? window.innerWidth < 900 : true);
@@ -118,6 +129,7 @@ function ServiceShell() {
           <div lang={MARKA.dil} style={{color:"#F0EDE8",fontSize:16,fontWeight:400,fontFamily:"'Coolvetica Heavy',"+cv,textTransform:"uppercase",letterSpacing:"0.005em"}}>{MARKA.ad}</div>
           <div style={{color:"#888",fontSize:10,fontFamily:cv}}>{APP_HOST}</div>
         </div>
+        <span style={{marginLeft:"auto",display:"flex"}}>{yenileDugmesi}</span>
       </div>
       <nav style={{padding:"10px 8px",display:"flex",flexDirection:"column",gap:4,flex:1}}>
         {!isKitchen && !isViewer && (
@@ -203,6 +215,7 @@ function ServiceShell() {
         </>)}
       </div>
       <div style={{display:"flex",alignItems:"center",gap:8}}>
+        {yenileDugmesi}
         {qrSesDugmesi}
         <button onClick={avatarTikla} aria-label={hesabaGider ? "Hesap ve çıkış" : "Vardiyam"} title={hesabaGider ? "Hesap ve çıkış" : "Vardiyam"}
                 style={{width:44,height:44,padding:0,background:"none",border:"none",display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer",flexShrink:0}}>

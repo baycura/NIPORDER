@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { supabase } from "../lib/supabase";
 import { optionsText } from "../lib/productOptions.js";
 import PartiSerit, { tl } from "./PartiSerit.jsx";
+import { partiSikIlk, sabitler, PARTI_SIK_IZGARA } from "../lib/partiSik.js";
 import Ikon from "./Ikon.jsx";
 
 // ============================================================================
@@ -36,7 +37,7 @@ export default function PartiKasa({
   onEkle, onAdet, onOdeme, onTahsil, tahsilBusy = false, onYeniHesap, kapali = false,
   ikramKapanir = false, onIkramKapat,
   sonEklenen, sonKalem, onSonAdet, onGeriAl,
-  partiAdet = 0, tumMenu = false, onTumMenu,
+  partiAdet = 0, tumMenu = false, onTumMenu, sikSira = [],
   onListe, staffUser, where, uyeAdi,
 }) {
   const navigate = useNavigate();
@@ -97,6 +98,19 @@ export default function PartiKasa({
       .sort((a, b) => a._sira - b._sira);
   }, [categories, partiUrunler]);
 
+  // SIK SERIDI — en ustte, ON BES KUTU (uc satir x bes sutun). Sahibin
+  // sabitledigi urunler (fici, cin, shot...) basta ve yerinden oynamaz; kalan
+  // yerler en cok satan parti urunleriyle dolar: alkol once, kahve sonda,
+  // kendi icinde sikliga gore (lib/partiSik.js partiSikIlk). Kategori
+  // seritleri asagida aynen duruyor: Sik bir KISAYOL, urun iki yerde de var.
+  // Sabit urun yoksa (ikinci isletme, ya da sahip listeyi bosalttiysa) serit
+  // hic cikmaz — o zaman kategori seritlerinin tekrarindan ibaret olurdu.
+  // "Tum menu"de de yok: 140 urunluk tek satir kisayol degildir.
+  const sikSerit = useMemo(
+    () => (tumMenu || sabitler(partiUrunler).length === 0 ? [] : partiSikIlk(partiUrunler, categories, sikSira, PARTI_SIK_IZGARA)),
+    [partiUrunler, categories, sikSira, tumMenu]
+  );
+
   // Arama parti menusuyle sinirli DEGIL: gece tisort de satiliyor, parti
   // disi bir sey istendiginde "Tum menu"ye gecmek zorunda kalinmasin.
   const sonuclar = useMemo(() => {
@@ -147,7 +161,7 @@ export default function PartiKasa({
   const hayaletDugme = {
     fontSize: 12, fontWeight: 700, color: "#C9C4BE", background: "transparent",
     border: "1px solid " + CIZGI, borderRadius: 9, padding: "0 13px", height: 40,
-    display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer", fontFamily: "inherit",
+    display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer", fontFamily: "inherit", flexShrink: 0,
   };
 
   return (
@@ -162,7 +176,7 @@ export default function PartiKasa({
             <div style={{ fontSize: 24, fontWeight: 800, letterSpacing: "-0.4px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
               {baslik}
             </div>
-            <div style={{ fontSize: 11, color: SOLUK, marginTop: 3 }}>
+            <div style={{ fontSize: 11, color: SOLUK, marginTop: 3, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
               {where || "masasız"}{uyeAdi ? " · " + uyeAdi : ""}{staffUser?.name ? " · " + staffUser.name : ""}
             </div>
           </div>
@@ -170,12 +184,16 @@ export default function PartiKasa({
             {String(order?.status || "").toUpperCase()}
           </div>
 
-          <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 9, flexShrink: 0 }}>
-            <div style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: "1px", background: "#fff", color: "#000", borderRadius: 7, padding: "7px 11px" }}>
+          {/* Dar tablette (1024-1133 px) yer yetmeyince once ARAMA KUTUSU daralir
+              (132 -> 84 px), hesap adi degil: yenile dugmesi eklenirken adin
+              yeri korunsun diye. Genis ekranda hicbir sey degismez. */}
+          <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 9, flex: "0 1 auto" }}>
+            <div style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: "1px", background: "#fff", color: "#000", borderRadius: 7, padding: "7px 11px",
+                          minWidth: 104, textAlign: "center", lineHeight: 1.3 }}>
               {tumMenu ? `TÜM MENÜ · PARTİ ${partiAdet}` : `PARTİ MODU · ${partiAdet} ÜRÜN`}
             </div>
             <input value={ara} onChange={(e) => setAra(e.target.value)} placeholder="Ara"
-              style={{ width: 132, height: 40, background: "#0C0C0C", border: "1px solid " + CIZGI, borderRadius: 9,
+              style={{ flex: "0 1 132px", minWidth: 84, width: 132, height: 40, background: "#0C0C0C", border: "1px solid " + CIZGI, borderRadius: 9,
                        color: METIN, fontSize: 13, padding: "0 12px", outline: "none", fontFamily: "inherit" }} />
             <button onClick={() => onTumMenu && onTumMenu(!tumMenu)} style={hayaletDugme}>
               {tumMenu ? "Parti menüsü" : "Tüm menü"}
@@ -183,6 +201,10 @@ export default function PartiKasa({
             {/* Cihaz tercihi: bu tablette izgara mi liste mi. Fareli genis
                 ekranda (mutfak dizustu) listeye donmek icin de bu dugme. */}
             <button onClick={onListe} style={hayaletDugme}>Liste</button>
+            {/* Kurulu uygulamada tarayicinin yenile tusu yok. Kayit surerken
+                sayfa ayrilmadan once sorar (OrderDetailPage beforeunload). */}
+            <button onClick={() => window.location.reload()} aria-label="Sayfayı yenile" title="Yenile"
+              style={{ ...hayaletDugme, padding: "0 11px" }}><Ikon ad="yenile" boy={15} /></button>
           </div>
         </div>
 
@@ -214,12 +236,20 @@ export default function PartiKasa({
               Parti menüsünde ürün yok. Ayarlar &gt; Ürünler'den işaretle ya da <b style={{ color: METIN }}>Tüm menü</b>'ye geç.
             </div>
           ) : (
-            seritler.map(s => (
-              <PartiSerit key={s.id} baslik={s.name} urunler={s.urunler}
-                fiyatOf={fiyatOf} secenekliMi={secenekliMi}
-                adetOf={(p) => adetHarita[p.id] || 0}
-                onEkle={onEkle} kapali={kapali} />
-            ))
+            <>
+              {sikSerit.length > 0 && (
+                <PartiSerit key="sik" baslik="Sık" urunler={sikSerit} satir={sikSerit.length > 10 ? 3 : sikSerit.length > 5 ? 2 : 1} sutun={5}
+                  fiyatOf={fiyatOf} secenekliMi={secenekliMi}
+                  adetOf={(p) => adetHarita[p.id] || 0}
+                  onEkle={onEkle} kapali={kapali} />
+              )}
+              {seritler.map(s => (
+                <PartiSerit key={s.id} baslik={s.name} urunler={s.urunler}
+                  fiyatOf={fiyatOf} secenekliMi={secenekliMi}
+                  adetOf={(p) => adetHarita[p.id] || 0}
+                  onEkle={onEkle} kapali={kapali} />
+              ))}
+            </>
           )}
         </div>
 

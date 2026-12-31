@@ -1,4 +1,4 @@
-import { sikSirasi } from "../../lib/hizliKayit.js";
+import { sikSirasi, genelSikSirasi } from "../../lib/hizliKayit.js";
 import { useEffect, useRef, useState } from "react";
 import { onayla } from "../../lib/onayla.js";
 import { useNavigate } from "react-router-dom";
@@ -7,7 +7,7 @@ import { useAuth } from "../../contexts/AuthContext.jsx";
 import Ikon from "../../components/Ikon.jsx";
 import HaftalikLig from "../../components/HaftalikLig.jsx";
 import { businessDayStart } from "../../lib/businessDay.js";
-import { partiDurumOku, biterYazi } from "../../lib/parti.js";
+import { partiDurumOku, biterYazi, manuelBitis } from "../../lib/parti.js";
 import { ozellik, PROFIL } from "../../lib/profil.js";
 import TelegramBagla from "../../components/TelegramBagla.jsx";
 import KasaSayKarti from "../../components/KasaSayKarti.jsx";
@@ -81,6 +81,8 @@ export default function TablesPage() {
   const [aciliyor, setAciliyor] = useState(false);
   // Parti menusu: vardiyadaki calisan tek dokunusla acar. Ana ekranda duruyor
   // cunku parttime'in /hub'i yok — Ayarlar'a hic ulasamiyor.
+  // 31.12.2026 (sahip): "ana ekrana bir switch koysak daha kolay olur, bazen
+  // erken baslayabilir parti" — anahtar artik "•••" altinda degil, HEP gorunur.
   const [parti, setParti] = useState(null);
   const [partiBusy, setPartiBusy] = useState(false);
   // Ortak masada birden fazla hesap var; satira dokununca kisiler aciliyor.
@@ -117,9 +119,15 @@ export default function TablesPage() {
 
   useEffect(() => { load(); }, []);
   useEffect(() => {
-    if (nip && staffUser?.id) sikSirasi(supabase,staffUser.id,businessDayStart().toISOString());
+    if (nip && staffUser?.id) {
+      sikSirasi(supabase,staffUser.id,businessDayStart().toISOString());
+      genelSikSirasi(supabase,staffUser.store_ids?.[0],businessDayStart().toISOString());
+    }
   }, [staffUser?.id]);
-  useCanliYenile("masalar-canli", () => load(true));
+  // Parti anahtari da ayni tazelemeyle okunur (22:00'de program acilir, sabah
+  // kapanir, baska cihazdan cevrilir): tezgahta acik duran ekran eski durumu
+  // gostermesin. load'un sozu DONMELI — kanca ust uste binmeyi onunla onluyor.
+  useCanliYenile("masalar-canli", () => { partiOku(); return load(true); });
 
   // Üyeler bir kez çekilir. İsim yazarken öneri çıkar, seçilince
   // hesap bastan uyeye baglanir — puani kasada aramaya gerek kalmaz.
@@ -145,10 +153,28 @@ export default function TablesPage() {
   }, [staffUser?.id]);
 
   const partiMagaza = staffUser?.store_ids?.[0];
+  // BILINEN DURUMUN USTUNE TAHMIN YAZILMAZ. partiDurumOku hatayi "kapali"ya
+  // cevirir (musteri menusu icin guvenli yon), ama burada o sonuc bir ANAHTAR
+  // olarak cizilir: ag bir an gittiginde acik parti "Kapali" gorunur, dokunan
+  // da partiyi kapatacagini sanip YENIDEN ACAR. Bu yuzden:
+  //  - hatali okuma bilinen durumu degistirmez; hic durum yoksa anahtar
+  //    cizilmez, "okunamadi" satiri cikar,
+  //  - okumalar sirali: yenisi basladiysa ya da arada anahtar cevrildiyse
+  //    eski yanit atilir (gec gelen eski yanit yeni durumu ezmesin),
+  //  - anahtar cevrilirken arka plan okumasi yapilmaz.
+  const partiTur = useRef(0);
+  const partiMesgul = useRef(false);
+  const [partiOkunamadi, setPartiOkunamadi] = useState(false);
   const partiOku = () => {
-    if (!partiMagaza || !ozellik("parti")) return;
+    if (!partiMagaza || !ozellik("parti") || partiMesgul.current) return;
+    const tur = ++partiTur.current;
     supabase.rpc("nip_parti_durum", { p_store_id: partiMagaza })
-      .then(({ data, error }) => setParti(partiDurumOku(data, error)));
+      .then(({ data, error }) => {
+        if (tur !== partiTur.current) return;
+        if (error || !(Array.isArray(data) ? data[0] : data)) { setPartiOkunamadi(true); return; }
+        setPartiOkunamadi(false);
+        setParti(partiDurumOku(data, null));
+      }, () => { if (tur === partiTur.current) setPartiOkunamadi(true); });
   };
   useEffect(partiOku, [partiMagaza]);
 
@@ -156,14 +182,26 @@ export default function TablesPage() {
     if (partiBusy || !parti || !partiMagaza) return;
     const ac = !parti.aktif;
     if (ac && !(await onayla(
-      `Parti menüsüne geçilsin mi?\n\nMüşteri menüsünde ve sipariş ekranında sadece parti ürünleri (${parti.urunSayisi} ürün) görünecek.\nSabah 05:00'te kendiliğinden normale döner.`
+      `Parti menüsüne geçilsin mi?\n\nMüşteri menüsünde ve sipariş ekranında sadece parti ürünleri (${parti.urunSayisi} ürün) görünecek.\nKendiliğinden normale dönüş: ${biterYazi(manuelBitis())}.`,
+      { evet: "Başlat" }
     ))) return;
-    if (!ac && !(await onayla("Normal menüye dönülsün mü?"))) return;
+    // Program saatinde kapatmak o geceyi kapatir (sunucu: party_manual_off_until);
+    // sonraki parti gecesinde program yine kendiliginden acar.
+    if (!ac && !(await onayla(parti.kaynak === "program"
+      ? "Parti menüsü bu gece için kapatılsın mı?\n\nNormal menüye dönülür. Sonraki parti gecesinde program yine kendiliğinden açar."
+      : "Normal menüye dönülsün mü?", { evet: "Bitir" }))) return;
     setPartiBusy(true);
-    const { data, error } = await supabase.rpc("nip_parti_ac", { p_store_id: partiMagaza, p_ac: ac });
+    partiMesgul.current = true;
+    partiTur.current++;                       // yoldaki okumalar gecersiz
+    let yanit;
+    try { yanit = await supabase.rpc("nip_parti_ac", { p_store_id: partiMagaza, p_ac: ac }); }
+    catch (e) { yanit = { data: null, error: e }; }
+    partiTur.current++;                       // cevirme sirasinda baslayan da
+    partiMesgul.current = false;
     setPartiBusy(false);
-    if (error) { hataGoster(error); partiOku(); return; }
-    setParti(partiDurumOku(data, null));
+    if (yanit.error || !(Array.isArray(yanit.data) ? yanit.data[0] : yanit.data)) { hataGoster(yanit.error || new Error("Parti durumu okunamadı")); partiOku(); return; }
+    setPartiOkunamadi(false);
+    setParti(partiDurumOku(yanit.data, null));
   };
 
   // TEK DOKUNUS: modal yok, klavye yok, isim yok. Tezgahtaki normal hal bu.
@@ -351,35 +389,55 @@ export default function TablesPage() {
           kacirmasin: baglanti kutusu burada da cikar, baglaninca kaybolur. */}
       {(!nip || diger) && <TelegramBagla style={{marginBottom:12}}/>}
 
-      {/* PARTI DUGMESI. Acikken belirgin, kapaliyken sakin bir satir —
-          gece 22:00'de aranan sey bu, gunduz gozu tirmalamasin. */}
-      {parti && (!nip || parti.aktif || diger) && ozellik("parti") && (
-        <div onClick={partiDegistir} style={{
-          display:"flex",alignItems:"center",gap:11,cursor:partiBusy?"default":"pointer",
-          padding:"12px 14px",borderRadius:12,marginBottom:12,opacity:partiBusy?0.6:1,
+      {/* PARTI ANAHTARI. Hep gorunur: parti erken baslarsa aranan sey bu.
+          Kapaliyken sakin tek satir (gunduz gozu tirmalamasin), acikken beyaz
+          ve belirgin. Tum satir anahtardir; onay sorusu yanlis dokunusu tutar. */}
+      {!parti && partiOkunamadi && ozellik("parti") && (
+        <div role="status" style={{display:"flex",alignItems:"center",gap:11,padding:"9px 14px",borderRadius:12,marginBottom:12,
+          background:"#161616",border:"1px solid #2A2A2A",color:"#888",fontSize:13,lineHeight:1.5}}>
+          <Ikon ad="kampanya" boy={19} style={{flexShrink:0}}/>
+          <span>Parti menüsünün durumu okunamadı. Bağlantı gelince anahtar burada görünür.</span>
+        </div>
+      )}
+      {parti && ozellik("parti") && (
+        <button type="button" role="switch" aria-checked={parti.aktif} disabled={partiBusy}
+          aria-label={"Parti menüsü: " + (parti.aktif ? "açık" : "kapalı")}
+          onClick={partiDegistir} style={{
+          display:"flex",alignItems:"center",gap:11,width:"100%",textAlign:"left",fontFamily:"inherit",
+          cursor:partiBusy?"default":"pointer",
+          padding:parti.aktif?"12px 14px":"9px 14px",borderRadius:12,marginBottom:12,opacity:partiBusy?0.6:1,
           background: parti.aktif ? "#FFFFFF" : "#161616",
           border: "1px solid " + (parti.aktif ? "#FFFFFF" : "#2A2A2A"),
           color: parti.aktif ? "#000" : "#F0EDE8",
         }}>
           <Ikon ad="kampanya" boy={19} style={{flexShrink:0}}/>
-          <div style={{flex:1,minWidth:0}}>
-            <div style={{fontSize:15,fontWeight:800}}>
+          <span style={{flex:1,minWidth:0,display:"block"}}>
+            <span style={{display:"block",fontSize:15,fontWeight:800}}>
               {parti.aktif ? "PARTİ MENÜSÜ AÇIK" : "Parti menüsü"}
-            </div>
-            <div style={{fontSize:12,marginTop:2,lineHeight:1.5,
+            </span>
+            <span style={{display:"block",fontSize:12,marginTop:2,lineHeight:1.5,
                          color: parti.aktif ? "#444" : "#888"}}>
               {parti.aktif
-                ? `Sadece ${parti.urunSayisi} parti ürünü görünüyor${parti.kaynak === "manuel" && parti.biter ? ` · ${biterYazi(parti.biter)}'te normale döner` : ""}`
+                ? `Sadece ${parti.urunSayisi} parti ürünü görünüyor${parti.kaynak === "manuel" && parti.biter ? ` · normale dönüş ${biterYazi(parti.biter)}` : parti.kaynak === "program" ? " · program saati" : ""}`
                 : parti.urunSayisi > 0
-                  ? `Dokun — menü ${parti.urunSayisi} parti ürününe iner`
+                  ? `Kapalı · açınca menü ${parti.urunSayisi} parti ürününe iner`
                   : "Önce Parti Menüsü ekranından ürün seç"}
-            </div>
-          </div>
-          <span style={{fontSize:12,fontWeight:800,whiteSpace:"nowrap",
-                        color: parti.aktif ? "#000" : "#FFFFFF"}}>
-            {partiBusy ? "…" : parti.aktif ? "Bitir" : "Başlat"}
+            </span>
           </span>
-        </div>
+          {/* Anahtar gorseli: yalniz gosterge, dokunusu satir aliyor. */}
+          <span aria-hidden="true" style={{
+            flexShrink:0,width:50,height:30,borderRadius:15,position:"relative",
+            background: parti.aktif ? "#111111" : "#2E2E2E",
+            border: "1px solid " + (parti.aktif ? "#111111" : "#3A3A3A"),
+            transition:"background .15s",
+          }}>
+            <span style={{
+              position:"absolute",top:2,left:parti.aktif?22:2,width:24,height:24,borderRadius:12,
+              background: parti.aktif ? "#D2FA65" : "#8A8580",
+              transition:"left .15s",
+            }}/>
+          </span>
+        </button>
       )}
 
       {!nip && <>

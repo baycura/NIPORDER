@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { supabase } from "../lib/supabase.js";
 import { tl } from "../lib/para.js";
+import { partiSikIlk, normalSik, satirBoyu, PARTI_SIK_LISTE } from "../lib/partiSik.js";
+import { useGenisEkran } from "../lib/ekran.js";
 import { ozellik } from "../lib/profil.js";
 import { optionsText } from "../lib/productOptions.js";
 import { KALEM_DURUM } from "../lib/durum.js";
@@ -67,15 +69,48 @@ function KisiSec({ closeRef, order, customers, onSave, onClose, onOpen, storeIds
   </section>;
 }
 
-function HizliMenu({ menu, katalog, adet, items, fiyat, busy, arama, setArama }) {
+function HizliMenu({ menu, katalog, adet, items, fiyat, busy, arama, setArama, yogun }) {
   const list = useRef(null);
   const { catChips, partiSuzulu, filteredProducts, aramaEnter, onOkut } = katalog;
   const { prodSearch, onSearch, selectedCat, onCat, onAdd, parlayanId, sikUrunler, kapali } = menu;
   const sekme = catChips.some(c=>c.id===selectedCat) || selectedCat==="all" ? selectedCat : "sik";
   const q = prodSearch.trim();
   useEffect(()=>{ if (list.current) list.current.scrollTop=0; },[sekme,q,menu.tumMenu]);
-  const ids = new Set(partiSuzulu.map(p=>p.id));
-  const sik = [...new Map([...sikUrunler,...partiSuzulu].filter(p=>ids.has(p.id)).map(p=>[p.id,p])).values()].slice(0,8);
+  // PARTI ACIKKEN "Sık" yirmi urun: sahibin sabitledigi urunler basta, kalan
+  // yerler en cok satan parti urunleriyle dolar (alkol once / kahve sonda,
+  // kendi icinde sikliga gore). PARTI KAPALIYKEN (ya da "Tüm menü"de) sekiz urun: garsonun kendi en
+  // cok ekledikleri, yer kalirsa mekanin cok satanlari, o da yetmezse menunun
+  // basi — raf urunleri (sabun, kolye) dolgu OLMAZ. Kurallar: lib/partiSik.js.
+  const partiListe = menu.partiAktif && !menu.tumMenu;
+  const kendiSira = menu.sikSira?.length ? menu.sikSira : (sikUrunler||[]).map(p=>p.id);
+  const sik = partiListe ? partiSikIlk(partiSuzulu,menu.categories,menu.partiSira || menu.sikSira,PARTI_SIK_LISTE)
+    : normalSik(partiSuzulu,menu.categories,kendiSira,menu.genelSira,8);
+  // YATAY TABLET, PARTI GORUNUMU (yogun) — sahip, 31.12.2026: "soldan sağa 4
+  // sütun, yukarıdan aşağı 5 sıra". Sutun sayisi CSS'te (.hs-yogun); kart boyu
+  // ise EKRANDAN olculur: liste alanina tam bes sira sigacak boy. Boylece "Sık"
+  // (20 urun) kaydirmadan ekranda durur, diger sekmelerde de kutular ayni
+  // boydadir. Arama ve "Tüm menü"de boy alt sinirdir (stok/kategori satiri olan
+  // kart buyuyebilir); parti sekmelerinde sabittir, uzun isim iki satirda kesilir.
+  const [kartBoy,setKartBoy] = useState(null);
+  const bos = q ? !filteredProducts.length : !partiSuzulu.length;
+  useLayoutEffect(()=>{
+    const el = list.current;
+    if (!yogun || !el) { setKartBoy(null); return; }
+    const olc = () => {
+      const grid = el.querySelector(".hs-grid");
+      if (!grid) { setKartBoy(null); return; }
+      const cs = getComputedStyle(grid);
+      const ust = grid.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
+      const alan = el.clientHeight - ust - (parseFloat(cs.paddingTop)||0) - (parseFloat(cs.paddingBottom)||0);
+      setKartBoy(satirBoyu(alan, 5, parseFloat(cs.rowGap)||0));
+    };
+    olc();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(olc) : null;
+    if (ro) ro.observe(el);
+    window.addEventListener("resize",olc);
+    return ()=>{ if (ro) ro.disconnect(); window.removeEventListener("resize",olc); };
+  },[yogun,sekme,!!q,menu.tumMenu,menu.hhNot,bos]);
+  const sabitBoy = yogun && kartBoy && partiListe && !q;
   const counts = new Map();
   for (const it of items) counts.set(it.product_id,(counts.get(it.product_id)||0)+kalan(it));
   const groups = new Map();
@@ -86,12 +121,12 @@ function HizliMenu({ menu, katalog, adet, items, fiyat, busy, arama, setArama })
   const bolum = (name, products, id) => !products.length ? null :
     <section key={id} className="hs-group">
       <div className="hs-group-head"><b>{name} · {products.length}</b>{sekme==="all" && !q && <small>{partiSuzulu.length} ürün</small>}</div>
-      <div className="hs-grid">{products.map(p=>{
+      <div className={"hs-grid"+(sabitBoy?" hs-sabit":"")}>{products.map(p=>{
         const count=counts.get(p.id);
         const secim=p.has_options && p.options_config?.groups?.length>0;
         const f=fiyat(p);
         return <button key={p.id} disabled={kapali || busy} onClick={()=>onAdd(p)}
-          className={"hs-product"+(count?" hs-added":"")+(parlayanId===p.id?" hs-flash":"")}
+          className={"hs-product"+(count?" hs-added":"")+(parlayanId===p.id?" hs-flash":"")+(p.track_stock?" hs-ekli":"")}
           aria-label={adet+" × "+p.name+" ekle"}>
           <span>{p.name}{p.brand && <small> · {p.brand}</small>}</span>
           {p.track_stock && <small>Stok · {p.retail_stock}</small>}
@@ -114,7 +149,8 @@ function HizliMenu({ menu, katalog, adet, items, fiyat, busy, arama, setArama })
         <button key={c.id} aria-pressed={sekme===c.id} onClick={()=>onCat(c.id)}>{c.name}</button>)}</nav>
       <button onClick={()=>setArama(true)} aria-label="Ürün ara"><Ikon ad="ara" boy={20}/></button>
     </div>}
-    <div ref={list} className="hs-scroll">
+    <div ref={list} className={"hs-scroll"+(yogun && kartBoy?" hs-olcu"+(kartBoy<78?" hs-dar":kartBoy<88?" hs-orta":""):"")}
+      style={yogun && kartBoy ? {"--hs-kart":kartBoy+"px"} : undefined}>
       {menu.hhNot && <small className="hs-note">{menu.hhNot}</small>}
       {q ? (bolum("Sonuç",filteredProducts,"q") || <p>Ürün bulunamadı.</p>)
         : sekme==="sik" ? (bolum("Sık",sik,"sik") || <p>Bu menüde ürün yok.</p>)
@@ -149,6 +185,9 @@ export default function HizliSiparis({ menu, order, items, where, uyeAdi, custom
   onAdjust, undoCount, leaving, onStay, warning, onReview, overlay, onDismissOverlay,
   undo, onUndo, busy, saving, fiyatBekle, fiyatHatasi, fiyatYenile, ikram, tutar, armed, adet, setAdet, fiyat }) {
   const [arama,setArama]=useState(!!menu.prodSearch);
+  // Yatay tablet + parti gorunumu: 4 sutun x 5 sira, adisyon biraz dar (hs-yogun).
+  const genis=useGenisEkran();
+  const yogun=!!menu.partiAktif && genis;
   const nameClose=useRef(null);
   const [panel,setPanel]=useState("");
   const [custom,setCustom]=useState("");
@@ -191,7 +230,7 @@ export default function HizliSiparis({ menu, order, items, where, uyeAdi, custom
   const setQty=n=>{setAdet(n);setPanel("");};
   const close=()=>setPanel("");
   const extra=()=>{onClose();onNote();};
-  return <div className="hs" role="dialog" aria-modal="true" aria-label="Sipariş al">
+  return <div className={"hs"+(yogun?" hs-yogun":"")} role="dialog" aria-modal="true" aria-label="Sipariş al">
     <div className="hs-window">
       <header className="hs-row hs-head">
         <button className="hs-back" onClick={back} disabled={busy} aria-label="Geri"><Ikon ad="oksol" boy={17}/>Geri</button>
@@ -209,7 +248,7 @@ export default function HizliSiparis({ menu, order, items, where, uyeAdi, custom
         <div className="hs-products">
           {warning && <button className="hs-error" onClick={()=>setPanel("bill")}>Kaydı kontrol et · Adisyonu aç</button>}
           {fiyatBekle && <div className="hs-row"><small>{fiyatHatasi?"Üye fiyatları alınamadı":"Üye fiyatları yükleniyor…"}</small>{fiyatHatasi && <button onClick={fiyatYenile}>Tekrar dene</button>}</div>}
-          <UrunSecici {...menu} kapali={menu.kapali || cannotAdd} hizliMenu={katalog=><HizliMenu {...{menu,katalog,items,adet,fiyat,arama,setArama}} busy={cannotAdd}/>}/>
+          <UrunSecici {...menu} kapali={menu.kapali || cannotAdd} hizliMenu={katalog=><HizliMenu {...{menu,katalog,items,adet,fiyat,arama,setArama,yogun}} busy={cannotAdd}/>}/>
           {!menu.kapali && <div className="hs-qty">
             <div className="hs-row"><small>Sıradaki ürün ×{adet}</small><small role="status">{saving?"Kaydediliyor…":""}</small></div>
             <div>{[1,2,3,4,5,6].map(n=><button key={n} aria-pressed={n===Math.min(adet,6)}
@@ -274,6 +313,9 @@ export default function HizliSiparis({ menu, order, items, where, uyeAdi, custom
           <button onClick={extra}>Sipariş notu ve üye</button>
           <button disabled={locked || !(tutar>0)} onClick={()=>onPayment("")}>Diğer ödeme · Puan ve indirim</button>
           <button onClick={onClassic}>Klasik ürün listesi</button>
+          {/* Kurulu uygulamada tarayicinin yenile tusu yok. Kayit surerken kapali:
+              yoldaki urun kaybolmasin. */}
+          <button disabled={busy || saving} onClick={()=>window.location.reload()}>Sayfayı yenile</button>
         </div>}
       </div>}
     </div>

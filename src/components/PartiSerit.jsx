@@ -40,8 +40,18 @@ const ARA = 8;
 // SERIT YUKSEKLIK TABANI. Seritler esit bolunur (flex), bu da en az ne kadar
 // alcalabilecekleri. iPad 11" yatayda (834px) serit alanina 686px kaliyor;
 // yedi serit = 91px her biri, yani taban devreye girmeden hepsi ekrana
-// sigiyor — dikey kaydirma yok. Sahip sekizinci kategoriyi de parti
-// menusune eklerse taban devreye girer ve alan dikey kayar.
+// sigiyor — dikey kaydirma yok. Sekizinci seritten itibaren taban devreye
+// girer ve alan dikey kayar. 31.12.2026: en uste "Sik" seridi eklendi ve
+// sahip Saraplar'i da parti menusune aldi; alan artik dikey kayiyor.
+//
+// SIK SERIDI UC SATIR, BES SUTUN (satir={3} sutun={5}) = 15 KUTU.
+// Sahip (31.12.2026): "tablette parti kasası görünümünde Sık bölümü 15 kutu
+// sığdıracak şekilde olsun." Kartlar SUTUN SUTUN dizilir (1 ustte, 2 ortada,
+// 3 altta, 4 ustte...); sutun genisligi seridin genisliginden hesaplanir
+// (tam bes sutun), yani on bes kutu her yatay tablette kaydirmadan gorunur:
+// iPad 11" 131px, iPad 10.2" 108px, iPad mini 97px kart. Sabit urun sayisi
+// 15'i asarsa fazlasi yatay kaydirmayla gelir. Kategori seritleri tek satir,
+// olculeri degismedi.
 // 84 denendi: 9px dolgu x2 + 3 satir isim (46px) + fiyat (19px) = 83.
 const TABAN = 84;
 
@@ -58,6 +68,8 @@ export default function PartiSerit({
   secenekliMi,     // (urun) => tek dokunus yetmiyor mu (kirmizi nokta)
   onEkle,
   kapali = false,
+  satir = 1,       // kac satir (Sik seridi 3; kartlar sutun sutun dizilir)
+  sutun = 0,       // satir > 1 iken: ekrana tam kac sutun sigsin (0 = sabit kart genisligi)
 }) {
   const kaydirici = useRef(null);
   const [solda, setSolda] = useState(false); // basta mi, yoksa kaydirilmis mi
@@ -70,7 +82,7 @@ export default function PartiSerit({
   };
 
   return (
-    <div style={{ display: "flex", gap: ARA, alignItems: "stretch", flex: "1 1 0", minHeight: TABAN }}>
+    <div style={{ display: "flex", gap: ARA, alignItems: "stretch", flex: satir + " 1 0", minHeight: satir * TABAN + (satir - 1) * ARA }}>
       {/* Sol etiket: kategori + kac urun oldugu. Sayi "serit devam ediyor"
           bilgisini kenardaki yarim karttan bagimsiz olarak da verir. */}
       {/* Etiket olugu 84px: menudeki en uzun tek kelimelik kategori adi
@@ -93,9 +105,11 @@ export default function PartiSerit({
           className="no-scrollbar"
           style={{
             height: "100%",
-            display: "flex",
+            ...(satir > 1
+              ? { display: "grid", gridTemplateRows: "repeat(" + satir + ", minmax(0, 1fr))", gridAutoFlow: "column",
+                  gridAutoColumns: sutun > 0 ? "calc((100% - " + (sutun - 1) * ARA + "px) / " + sutun + ")" : KART + "px" }
+              : { display: "flex", alignItems: "stretch" }),
             gap: ARA,
-            alignItems: "stretch",
             overflowX: "auto",
             overflowY: "hidden",
             scrollSnapType: "x proximity",
@@ -158,8 +172,12 @@ export default function PartiSerit({
           <div style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: 40, pointerEvents: "none",
                         background: "linear-gradient(270deg, rgba(10,10,10,0), #0A0A0A)" }} />
         )}
-        <div style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: 40, pointerEvents: "none",
-                      background: "linear-gradient(90deg, rgba(10,10,10,0), #0A0A0A)" }} />
+        {/* Sag kenardaki "devami var" solmasi: serit ekrana tam sigiyorsa
+            (Sik: satir x sutun kutu) devami yoktur, son sutun solmasin. */}
+        {!(satir > 1 && sutun > 0 && urunler.length <= satir * sutun) && (
+          <div style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: 40, pointerEvents: "none",
+                        background: "linear-gradient(90deg, rgba(10,10,10,0), #0A0A0A)" }} />
+        )}
       </div>
     </div>
   );
