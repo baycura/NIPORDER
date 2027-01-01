@@ -146,7 +146,7 @@ export default function PaymentPage() {
     const no = ++yuklemeNo.current;
     if (!sessiz) { setLoading(true); borclulariYukle(); cyclistYukle(); }
     const [{data: ords, error: hesapHata}, {data: tabs, error: masaHata}, custRes] = await Promise.all([
-      supabase.from("orders").select("id, table_id, customer_name, customer_id, use_points, staff_id, total, status, created_at, origin_store_id, stores:origin_store_id(slug, name)").in("origin_store_id", staffUser?.store_ids?.length ? staffUser.store_ids : ["00000000-0000-0000-0000-000000000000"]).in("status", ["open","sent","preparing","ready"]).order("created_at", { ascending: false }),
+      supabase.from("orders").select("id, table_id, customer_name, customer_id, use_points, staff_id, total, discount_amount, status, created_at, origin_store_id, stores:origin_store_id(slug, name)").in("origin_store_id", staffUser?.store_ids?.length ? staffUser.store_ids : ["00000000-0000-0000-0000-000000000000"]).in("status", ["open","sent","preparing","ready"]).order("created_at", { ascending: false }),
       supabase.from("cafe_tables").select("id, name").in("store_id", staffUser?.store_ids?.length ? staffUser.store_ids : ["00000000-0000-0000-0000-000000000000"]),
       sessiz ? null : supabase.from("customers").select("id, name, phone, points, outstanding_balance").order("name"),
     ]);
@@ -212,6 +212,28 @@ export default function PaymentPage() {
     .eq("order_id", orderId).order("created_at")
     .then(({ data, error }) => (error ? null : (data || [])));
 
+  // Hesabin toplami KALEMLERDEN: orders.total'i siparis ekrani yazar, yazim
+  // gecikir ya da kaybolursa geride kalir ve eksik tutar istenirdi. Sunucu da
+  // ayni hesabi yapar (20270102_odeme_kalem_kilidi.sql).
+  const kalemleriYerlestir = (hesapId, liste) => {
+    setKalemler(liste);
+    const ham = liste.reduce((t, k) => t + Number(k.final_price || 0) * Number(k.quantity || 0), 0);
+    setModal(m => {
+      if (!m || m.id !== hesapId) return m;
+      const toplam = Math.round(Math.max(0, ham - Number(m.discount_amount || 0)) * 100) / 100;
+      return Math.abs(toplam - Number(m.total || 0)) < 0.005 ? m : { ...m, total: toplam };
+    });
+    // Kasiyerin kalem secimi korunur; yalniz artik odenemeyen adet kirpilir.
+    setSecim(s => {
+      const y = {};
+      for (const [id, n] of Object.entries(s)) {
+        const k = liste.find(x => x.id === id);
+        if (k && Number(k.final_price) > 0 && kalanAdet(k) > 0) y[id] = Math.min(Number(n) || 0, kalanAdet(k));
+      }
+      return y;
+    });
+  };
+
   const openPay = (o, yontem = "card") => {
     // Tutar kutusu KALAN ile acilir: yarim odenmis masada tam tutari istemek
     // kasiyerin en kolay yaptigi hata olurdu.
@@ -224,7 +246,7 @@ export default function PaymentPage() {
     acikHesap.current = o.id;
     kalemleriOku(o.id).then(liste => {
       if (acikHesap.current !== o.id) return;
-      if (liste?.length) setKalemler(liste);
+      if (liste?.length) kalemleriYerlestir(o.id, liste);
       else setKalemHata(true);
     });
     setModal(o); setMethod(yontem === "split" ? "card" : yontem);
@@ -424,10 +446,9 @@ export default function PaymentPage() {
       // kabul eder. Eski ekrandan farklı kişiye borç yazılmasına izin verme.
       if (method === "debt") {
         const { data: guncel, error: okumaHata } = await supabase.from("orders")
-          .select("customer_id,status,total").eq("id", modal.id).maybeSingle();
+          .select("customer_id,status").eq("id", modal.id).maybeSingle();
         if (okumaHata || !guncel) {uyar("Hesap doğrulanamadı. Tekrar dene.");return;}
-        if (guncel.customer_id !== modal.customer_id || !["open","sent","preparing","ready"].includes(guncel.status) ||
-            Number(guncel.total) !== Number(modal.total)) {
+        if (guncel.customer_id !== modal.customer_id || !["open","sent","preparing","ready"].includes(guncel.status)) {
           setModal(null);load();
           uyar("Hesap değişti. Kişiyi ve tutarı yeniden kontrol et.");return;
         }
@@ -444,7 +465,19 @@ export default function PaymentPage() {
         // (kalan ne ise hepsi tahsil edilir, hesap kapanir).
         p_kalemler: secimListesi.length ? secimListesi : null,
       });
-      if (error) { uyar((method === "debt" ? "Hesaba yazılamadı. " : "Tahsilat yapılamadı. ") + error.message); return; }
+      if (error) {
+        uyar((method === "debt" ? "Hesaba yazılamadı. " : "Tahsilat yapılamadı. ") + error.message);
+        // Bu arada baska bir cihaz urun eklemis olabilir: guncel tutar gelsin.
+        // Elle girilen tutar eski toplama goreydi, o da yenilenir.
+        const liste = await kalemleriOku(modal.id);
+        if (liste?.length && acikHesap.current === modal.id) {
+          const eski = kalemler.reduce((t, k) => t + Number(k.final_price || 0) * kalanAdet(k), 0);
+          const yeni = liste.reduce((t, k) => t + Number(k.final_price || 0) * kalanAdet(k), 0);
+          kalemleriYerlestir(modal.id, liste);
+          if (Math.abs(yeni - eski) > 0.005) tutariYenile();
+        }
+        return;
+      }
 
       const sonuc = Array.isArray(data) ? data[0] : data;
       // Indirimde hesap odenen tutara iner; puan da o tutardan hesaplanir.
@@ -571,18 +604,8 @@ export default function PaymentPage() {
     load(true);
     if (acikHesap.current !== hesapId) return;   // pencere degisti: yazma
     if (yeniKalemler) {
-      setKalemler(yeniKalemler);
-      // Kasiyerin kalem secimi korunur; yalniz artik odenemeyen adet kirpilir.
-      setSecim(s => {
-        const y = {};
-        for (const [id, n] of Object.entries(s)) {
-          const k = yeniKalemler.find(x => x.id === id);
-          if (k && Number(k.final_price) > 0 && kalanAdet(k) > 0) y[id] = Math.min(Number(n) || 0, kalanAdet(k));
-        }
-        return y;
-      });
-    }
-    if (Number.isFinite(sunucuToplam)) setModal(m => (m && m.id === hesapId ? { ...m, total: sunucuToplam } : m));
+      kalemleriYerlestir(hesapId, yeniKalemler);
+    } else if (Number.isFinite(sunucuToplam)) setModal(m => (m && m.id === hesapId ? { ...m, total: sunucuToplam } : m));
     // Tutar kutusu bir sonraki cizimde guncel degerlerle yazilir (yukaridaki etki).
     if (yeniKalemler || Number.isFinite(sunucuToplam)) tutariYenile();
     if (hata) { uyar(h.ad + " yazılamadı: " + hata + (yeniKalemler ? " Liste yenilendi." : "")); return; }
