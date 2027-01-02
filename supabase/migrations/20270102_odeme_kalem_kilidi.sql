@@ -301,8 +301,9 @@ begin
 
     -- Bahsis hesabin USTUNE eklenir. Altindaki tutar bahsis degil eksik
     -- tahsilattir: ekran eskiyse aradaki urunun parasi alinmadan kapanirdi.
-    if v_tur = 'bahsis' and p_amount < v_beklenen then
-      raise exception 'odeme: hesap değişti, güncel tutar TL % — bahşiş için girilen tutar hesabın altında olamaz', round(v_beklenen);
+    -- 'diger' de ekranda yalniz fazla tutarda sunulur ('eksik' ayridir).
+    if v_tur in ('bahsis', 'diger') and p_amount < v_beklenen then
+      raise exception 'odeme: hesap değişti, güncel tutar TL % — girilen tutar hesabın altında, tutarı kontrol et', round(v_beklenen);
     end if;
 
     -- Bolunmus hesapta indirim YOK: dagitim tabani tum kalemler oldugu icin
@@ -430,6 +431,16 @@ begin
       total           = v_total,
       discount_amount = v_indirim
     where id = p_order_id;
+
+    -- PUAN KILIDI. Puani yukaridaki guncellemenin tetikleyicisi duser. Ekrandaki
+    -- bakiye eskiyse (puan baska hesapta harcandi) hesap eksik parayla
+    -- kapaniyordu: alinan + GERCEKTEN dusulen puan beklenen tutari tutmali.
+    if p_method <> 'debt' and coalesce(p_use_points, false)
+       and abs(coalesce(p_amount, 0)
+               + (select coalesce(x.points_used, 0) from public.orders x where x.id = p_order_id)
+               - v_beklenen) > 0.005 then
+      raise exception 'odeme: puan bakiyesi değişti, tutarı yeniden kontrol et';
+    end if;
   else
     -- Hesap ACIK kaliyor. status'a DOKUNULMAZ — mutfak/masa akisi bozulmasin.
     -- Uye yalniz siparis uyesiz ve borc yazildiysa baglanir; kismi odemede

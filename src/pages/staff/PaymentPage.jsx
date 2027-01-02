@@ -484,6 +484,9 @@ export default function PaymentPage() {
         // (kalan ne ise hepsi tahsil edilir, hesap kapanir).
         p_kalemler: secimListesi.length ? secimListesi : null,
       });
+      // Kodsuz hata = baglanti koptu: odeme islenmis OLABILIR. "Alinamadi, tekrar
+      // dene" denirse bolunmus hesapta ayni kisi ikinci kez yazilirdi (catch sorar).
+      if (error && !error.code) throw error;
       if (error) {
         uyar((method === "debt" ? "Hesaba yazılamadı. " : "Tahsilat yapılamadı. ") + error.message);
         // Bu arada baska bir cihaz urun eklemis olabilir: guncel tutar gelsin.
@@ -494,6 +497,12 @@ export default function PaymentPage() {
           const yeni = liste.reduce((t, k) => t + Number(k.final_price || 0) * kalanAdet(k), 0);
           kalemleriYerlestir(modal.id, liste);
           if (Math.abs(yeni - eski) > 0.005) tutariYenile();
+        }
+        // Puan baska hesapta harcanmis olabilir: guncel bakiye gelmezse ayni
+        // eski tutar her denemede reddedilirdi.
+        if (usePoints && uyeId) {
+          const { data: c } = await supabase.from("customers").select("name, points, outstanding_balance").eq("id", uyeId).maybeSingle();
+          if (c && acikHesap.current === modal.id) { setMemberPts(uyeOf(c)); tutariYenile(); }
         }
         return;
       }
