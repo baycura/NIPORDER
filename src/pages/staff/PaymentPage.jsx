@@ -453,6 +453,25 @@ export default function PaymentPage() {
           uyar("Hesap değişti. Kişiyi ve tutarı yeniden kontrol et.");return;
         }
       }
+      // TUTAR ELLE YAZILDI / PUAN / BORC: sunucu aradaki farki indirim ya da
+      // bahsis sayar. Pencere acikken baska cihaz urun eklediyse o urunun parasi
+      // sessizce "indirim" olurdu. Hesap once yeniden okunur; degistiyse sorulur.
+      if (farkVar || method === "debt" || (usePoints && uyeId)) {
+        const liste = await kalemleriOku(modal.id);
+        if (!liste?.length) { uyar("Hesap doğrulanamadı. Tekrar dene."); return; }
+        const kalan = l => l.reduce((t, k) => t + Number(k.final_price || 0) * kalanAdet(k), 0);
+        if (Math.abs(kalan(liste) - (kalemler.length ? kalan(kalemler) : Number(modal.total || 0))) > 0.005) {
+          kalemleriYerlestir(modal.id, liste); tutariYenile();
+          uyar("Hesap değişti. Tutarı yeniden kontrol et."); return;
+        }
+        // orders.total geride kaldiysa sunucu indirimi / puani her denemede
+        // reddeder (ret, duzeltmeyi de geri alir): toplam ayri yazilir.
+        const ham = liste.reduce((t, k) => t + Number(k.final_price || 0) * Number(k.quantity || 0), 0);
+        const toplam = Math.round(Math.max(0, ham - Number(modal.discount_amount || 0)) * 100) / 100;
+        const { error: toplamHata } = await supabase.from("orders").update({ subtotal: ham, total: toplam })
+          .eq("id", modal.id).in("status", ["open","sent","preparing","ready"]);
+        if (toplamHata) { uyar("Hesap doğrulanamadı. Tekrar dene."); return; }
+      }
       const { data, error } = await supabase.rpc("nip_odeme_al", {
         p_order_id: modal.id,
         p_method: method,

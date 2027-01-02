@@ -197,7 +197,11 @@ begin
                      - coalesce(o.discount_amount, 0))
     into v_kalem_top
     from public.order_items oi where oi.order_id = p_order_id;
-  if abs(v_kalem_top - coalesce(o.total, 0)) > 0.005 then
+  -- ISTISNA: alinacak para yok, kalan da yok (nip_ikram_kapat). Onceden parcasi
+  -- odenmis kalem sonradan ikram edildiyse fiyati 0'dir ama alinan para gercektir;
+  -- toplami nip_ikram_kapat odeme defterinden yazdi, burada sifirlanmaz.
+  if abs(v_kalem_top - coalesce(o.total, 0)) > 0.005
+     and not (coalesce(p_amount, 0) = 0 and public.nip_kalan_tutar(p_order_id) <= 0.005) then
     o.total    := v_kalem_top;
     o.subtotal := v_kalem_top + coalesce(o.discount_amount, 0);
     v_duzeldi  := true;
@@ -269,6 +273,12 @@ begin
     end if;
   end if;
 
+  -- Sifir tutar fark sayilmiyordu: odenmemis hesap para alinmadan kapanabilirdi.
+  -- Ekran zaten gondermez; puanla ve ikramla kapatma etkilenmez.
+  if coalesce(p_amount, 0) <= 0 and not coalesce(p_use_points, false) and v_beklenen > 0.005 then
+    raise exception 'odeme: tutar girilmedi (beklenen TL %)', round(v_beklenen);
+  end if;
+
   -- TUTAR KILIDI: beklenenden farkli tutar ancak gerekceyle gecer.
   v_fark_var := coalesce(p_amount, 0) > 0
                 and not coalesce(p_use_points, false)
@@ -288,6 +298,12 @@ begin
   if v_fark_var then
     v_tur := coalesce(p_fark_turu,
                       case when p_amount < v_beklenen then 'indirim' else 'bahsis' end);
+
+    -- Bahsis hesabin USTUNE eklenir. Altindaki tutar bahsis degil eksik
+    -- tahsilattir: ekran eskiyse aradaki urunun parasi alinmadan kapanirdi.
+    if v_tur = 'bahsis' and p_amount < v_beklenen then
+      raise exception 'odeme: hesap değişti, güncel tutar TL % — bahşiş için girilen tutar hesabın altında olamaz', round(v_beklenen);
+    end if;
 
     -- Bolunmus hesapta indirim YOK: dagitim tabani tum kalemler oldugu icin
     -- once tam fiyattan odeyenin kalemi de geriye donuk ucuzlar, tahsilat
