@@ -454,6 +454,21 @@ export default function OrderDetailPage() {
     }
   };
 
+  // ADET FARK OLARAK YAZILIR ("1 artir"), mutlak deger degil ("3 yap"): iki
+  // cihaz ayni satira dokununca birinin dokunusu siliniyordu. Sunucu fonksiyonu
+  // henuz kurulmadiysa (yayin ani) eski yol kullanilir.
+  const adetYaz = async (id, fark, hedef) => {
+    const sonuc = await supabase.rpc("nip_kalem_adet", { p_kalem: id, p_degisim: fark });
+    return sonuc.error?.code === "PGRST202"
+      ? supabase.from("order_items").update({ quantity: hedef }).eq("id", id)
+      : sonuc;
+  };
+
+  // Baglanti koptuysa (sunucu kodu yok) artis sunucuya islenmis OLABILIR.
+  // "Eklenemedi, tekrar dene" denirse kasiyer bir fazla ekler ve parasi alinir.
+  const adetHatasi = (ne, hata) => uyar(hata.code ? ne + ": " + hata.message
+    : "Bağlantı koptu, sonuç belli değil. Adede bak, yanlışsa düzelt.");
+
   // Take away: sicak icecek -> karton bardak, soguk -> pet. Sert alkolde yok.
   const canTakeaway = (p) => p?.takeaway_cup === "hot" || p?.takeaway_cup === "cold";
 
@@ -784,13 +799,15 @@ export default function OrderDetailPage() {
       const yeni = Number(mevcut.quantity || 0) + 1;
       const iyimser = items.map(i => i.id === mevcut.id ? { ...i, quantity: yeni } : i);
       setItems(iyimser); syncTotal(iyimser);
-      const { error: hata } = await izle(supabase.from("order_items")
-        .update({ quantity: yeni }).eq("id", mevcut.id));
+      const { error: hata } = await izle(adetYaz(mevcut.id, 1, yeni));
       if (hata) {
-        if (guncelHesap.current !== orderId) { uyar("Ürün eklenemedi: " + hata.message); toplamiDuzelt(orderId); return; }
-        const geri = items.map(i => i.id === mevcut.id ? { ...i, quantity: mevcut.quantity } : i);
-        setItems(geri); syncTotal(geri);
-        uyar("Ürün eklenemedi: " + hata.message);
+        adetHatasi("Ürün eklenemedi", hata);
+        // Yalniz BU dokunus geri alinir; gercek adet sunucudan okunur.
+        if (guncelHesap.current === orderId) {
+          setItems(prev => prev.map(i => i.id === mevcut.id ? { ...i, quantity: Math.max(1, Number(i.quantity) - 1) } : i));
+          loadOrderOnly();
+        }
+        toplamiDuzelt(orderId);
         return;
       }
       setSonEklenen({ id: mevcut.id, ad: mevcut.product_name, adet: yeni });
@@ -842,8 +859,8 @@ export default function OrderDetailPage() {
       const iyimser = items.map(i => i.id === it.id ? { ...i, quantity: azalt } : i);
       setItems(iyimser); syncTotal(iyimser);
       setSonEklenen({ id: it.id, ad: it.product_name, adet: azalt });
-      const { error: hata } = await izle(supabase.from("order_items").update({ quantity: azalt }).eq("id", it.id));
-      if (hata) { uyar("Geri alınamadı: " + hata.message); loadOrderOnly(); toplamiDuzelt(orderId); }
+      const { error: hata } = await izle(adetYaz(it.id, -1, azalt));
+      if (hata) { adetHatasi("Geri alınamadı", hata); loadOrderOnly(); toplamiDuzelt(orderId); }
       return;
     }
     const next = items.filter(i => i.id !== sonEklenen.id);
@@ -874,8 +891,8 @@ export default function OrderDetailPage() {
     } else {
       const next = items.map(i => i.id === itemId ? { ...i, quantity: newQty } : i);
       setItems(next); syncTotal(next);
-      const { error } = await izle(supabase.from("order_items").update({ quantity: newQty }).eq("id", itemId));
-      if (error) { uyar("Güncellenemedi: " + error.message); loadOrderOnly(); toplamiDuzelt(orderId); }
+      const { error } = await izle(adetYaz(itemId, delta, newQty));
+      if (error) { adetHatasi("Güncellenemedi", error); loadOrderOnly(); toplamiDuzelt(orderId); }
     }
   };
 
